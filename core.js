@@ -15,7 +15,12 @@ const player = (p, u20) => ({ id: (u20 ? 'J-' : '') + playerId(p.team, p.name), 
 export const playerId = (team, name) => team + '-' + name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\d]+/gu, '-').replace(/^-|-$/g, '');
 /** Hrací den: zápas začínající před šestou ráno patří ještě k předchozímu dni. */
 export const dayOf = m => new Date(Date.parse(m.start.slice(0, 19) + 'Z') - 6 * 36e5).toISOString().slice(0, 10);
-export const isHit = (tip, res) => !!tip && !!res && tip.h === res.h && tip.a === res.a;
+/** Přesný výsledek: sedí skóre i to, jestli se rozhodlo až v prodloužení nebo nájezdech (ot). */
+export const isHit = (tip, res) => !!tip && !!res && tip.h === res.h && tip.a === res.a && !!tip.ot === !!res.ot;
+/** Skóre jako text, například 3:2 pp. */
+export const score = r => `${r.h}:${r.a}${r.ot ? ' pp' : ''}`;
+// Po prodloužení i nájezdech je rozdíl vždy jeden gól.
+const checkOt = r => need(!r.ot || Math.abs(r.h - r.a) === 1, 'Po prodloužení nebo nájezdech je rozdíl vždy jeden gól.');
 
 /** Body za tip: 3 za přesné góly Česka, 3 za přesné góly soupeře. */
 export const tipPoints = (tip, res) => tip && res ? (tip.h === res.h ? RULES.tip : 0) + (tip.a === res.a ? RULES.tip : 0) : 0;
@@ -41,6 +46,9 @@ export function dayInfo(matches, day) {
   return { matches: ms, u20: !!ms[0]?.u20, lock: Math.min(...ms.map(m => Date.parse(m.start))), teams: new Set(ms.flatMap(m => [m.home, m.away]).filter(Boolean)) };
 }
 
+/** Součet cen na desetiny, bez chyb desetinných čísel. */
+export const cost = ps => Math.round(ps.reduce((s, p) => s + (p?.price || 0), 0) * 10) / 10;
+
 export function checkLineup(ids, players, info) {
   if (!Array.isArray(ids) || ids.length !== 6 || new Set(ids).size !== 6) return 'Sestava musí mít šest různých hráčů.';
   const ps = ids.map(id => players.find(p => p.id === id));
@@ -48,7 +56,7 @@ export function checkLineup(ids, players, info) {
   for (const pos in RULES.slots) if (ps.filter(p => p.pos === pos).length !== RULES.slots[pos]) return 'Sestava je gólman, dva obránci a tři útočníci.';
   const idle = ps.find(p => !!p.u20 !== info.u20 || !info.teams.has(p.team));
   if (idle) return `${idle.name} v tento den nehraje.`;
-  if (ps.reduce((s, p) => s + p.price, 0) > RULES.budget) return `Sestava stojí víc než ${RULES.budget} milionů.`;
+  if (cost(ps) > RULES.budget) return `Sestava stojí víc než ${RULES.budget} milionů.`;
   return null;
 }
 
@@ -98,6 +106,28 @@ export function standings(users, matches, results, players, tips, lineups, paid 
 }
 export const COMPS = ['tipsU20', 'lineupsU20', 'tips', 'lineups'];
 
+/** Výchozí text záložky Informace. Řádek s # je nadpis, prázdný řádek odděluje odstavce. */
+export const defaultInfo = () => {
+  const R = RULES, czk = n => `${n} Kč`;
+  return `# Tipovačka
+Tipuje se konečný výsledek zápasů Česka. Tip jde poslat kdykoli do začátku zápasu, odeslaný tip už nejde změnit.
+Přesný počet gólů Česka: ${R.tip} body. Přesný počet gólů soupeře: ${R.tip} body. Přesný výsledek je tedy za ${2 * R.tip} bodů.
+Když čekáš rozhodnutí v prodloužení nebo nájezdech, přidej k tipu pp, například 3:2 pp.
+
+# Odměna za přesný výsledek
+Kdo trefí přesný výsledek včetně pp, má ${czk(R.exactBonus)} z banku tipovačky. Když sedí jen skóre a pp ne, body platí, odměna ne.
+
+# Fantasy tým
+Na každý hrací den složíš gólmana, 2 obránce a 3 útočníky do ${R.budget} milionů. Tým jde měnit do začátku prvního zápasu dne.
+Gól: obránce ${R.goal.D}, útočník ${R.goal.F}. Asistence: obránce ${R.assist.D}, útočník ${R.assist.F}.
+Gólman podle inkasovaných gólů: žádný ${R.goalie[0]}, jeden ${R.goalie[1]}, dva ${R.goalie[2]}, tři ${R.goalie[3]}, každý další o bod míň.
+Trest 2 minuty ${R.pen2}, trest 5 minut ${R.pen5}. Kdo nenastoupí, má 0.
+
+# Vklady a výhry
+Vklad do tipovačky je ${czk(R.deposit.tips)}, do Fantasy ${czk(R.deposit.lineups)}. Hraje se o ně zvlášť.
+Bank se po odečtení odměn dělí ${R.shares.map(x => x * 100 + ' %').join(', ')} pro první tři. Při shodě bodů se místa dělí rovným dílem.`;
+};
+
 // ---------- API ----------
 // store: get(k), put(k, v), add(k, v) → false když už existuje, del(k), list(prefix) → [[k, v]]
 const enc = new TextEncoder();
@@ -132,17 +162,23 @@ async function fail(store, keys, now, msg) {
   throw new Err(403, msg);
 }
 
-// Seznam upravený v dřívější verzi aplikace juniory neobsahuje, tak se doplní.
-const withJuniors = (saved, all) => !saved ? all : saved.some(p => p.u20) ? saved : [...all.filter(p => p.u20), ...saved];
+// Seznam uložený z dřívější verze: chybějící junioři se doplní a kdo má ještě původní cenu, dostane novou. Ceny upravené Adminem zůstanou.
+function withJuniors(saved, all, old = {}) {
+  if (!saved) return all;
+  if (!saved.some(p => p.u20)) return [...all.filter(p => p.u20), ...saved];
+  const fresh = Object.fromEntries(all.map(p => [p.id, p.price]));
+  return saved.map(p => p.u20 && p.price === old[p.id] && fresh[p.id] ? { ...p, price: fresh[p.id] } : p);
+}
 
 async function load(store, data) {
   const [over, players, res] = await Promise.all([store.list('match:'), store.get('players'), store.list('res:')]);
   const o = Object.fromEntries(over.map(([k, v]) => [k.slice(6), v]));
-  return { matches: data.MATCHES.map(m => ({ ...m, ...o[m.id] })).sort((a, b) => a.start.localeCompare(b.start)), players: withJuniors(players, data.PLAYERS), results: Object.fromEntries(res.map(([k, v]) => [k.slice(4), v])) };
+  return { matches: data.MATCHES.map(m => ({ ...m, ...o[m.id] })).sort((a, b) => a.start.localeCompare(b.start)), players: withJuniors(players, data.PLAYERS, data.OLD_PRICES), results: Object.fromEntries(res.map(([k, v]) => [k.slice(4), v])) };
 }
 
 async function state(store, data, me, now) {
   const [base, us, ts, ls, ps, closed] = await Promise.all([load(store, data), store.list('user:'), store.list('tip:'), store.list('line:'), store.list('paid:'), store.get('closed')]);
+  const [info, msgs, senior] = await Promise.all([store.get('info'), store.get('msgs'), store.get('senior')]);
   const users = us.filter(([, u]) => !u.admin).map(([, u]) => ({ id: u.id, name: u.name })).sort((a, b) => a.name.localeCompare(b.name, 'cs'));
   const tips = {}, lineups = {}, tipped = {};
   const start = Object.fromEntries(base.matches.map(m => [m.id, Date.parse(m.start)]));
@@ -157,7 +193,10 @@ async function state(store, data, me, now) {
     const [, d, u] = k.split(':');
     if (u === me.id || now >= lock[d]) (lineups[d] ||= {})[u] = v.ids;
   }
-  return { now, me: { id: me.id, name: me.name, admin: !!me.admin, must: !!me.must }, closed: !!closed, users, ...base, tips, tipped, lineups, table: standings(users, base.matches, base.results, base.players, tips, lineups, Object.fromEntries(ps.map(([k, v]) => [k.slice(5), v]))) };
+  return { now, me: { id: me.id, name: me.name, admin: !!me.admin, must: !!me.must }, closed: !!closed, senior: !!senior, info: info || defaultInfo(), msgs: msgs || [], users, ...base,
+    // Dokud Admin nezapne MS 2027, nikdo z něj nic nevidí.
+    ...!senior && { matches: base.matches.filter(m => m.u20), players: base.players.filter(p => p.u20) },
+    tips, tipped, lineups, table: standings(users, base.matches, base.results, base.players, tips, lineups, Object.fromEntries(ps.map(([k, v]) => [k.slice(5), v]))) };
 }
 
 const STAT = { g: [0, 20], a: [0, 20], p2: [0, 15], p5: [0, 5], ga: [0, 30] };
@@ -173,7 +212,7 @@ function cleanStats(stats, m, players) {
 }
 
 /**
- * Report po hracím dnu. Řádek zápasu je `id skóre` nebo `id DOM-HOS [skóre]`, pod ním hráči `id g1 a2 p2=1 p5=1` a gólmani `id ga2`.
+ * Report po hracím dnu. Řádek zápasu je `id skóre` nebo `id DOM-HOS [skóre]`, skóre 5:1 nebo 3:2pp, pod ním hráči `id g1 a2 p2=1 p5=1` a gólmani `id ga2`.
  * Každý zápas se ukládá celý, takže opravený report stačí vložit znovu.
  */
 export function parseReport(text, matches, players) {
@@ -181,11 +220,11 @@ export function parseReport(text, matches, players) {
   String(text || '').split('\n').map(l => l.trim()).filter(Boolean).forEach((line, i) => {
     const [id, ...rest] = line.split(/\s+/), at = `Řádek ${i + 1}: `, m = matches.find(m => m.id === id);
     if (m) {
-      const pair = rest[0]?.match(/^([A-Z]{3})-([A-Z]{3})$/), score = (pair ? rest[1] : rest[0])?.match(/^(\d+):(\d+)$/);
+      const pair = rest[0]?.match(/^([A-Z]{3})-([A-Z]{3})$/), score = (pair ? rest[1] : rest[0])?.match(/^(\d+):(\d+)(pp)?$/);
       const x = { m: pair ? { ...m, home: pair[1], away: pair[2] } : m, pair: !!pair, stats: {} };
       need(rest.length === !!pair + !!score && rest.length, at + 'nerozumím zápasu.');
       need(TEAMS[x.m.home] && TEAMS[x.m.away] && x.m.home !== x.m.away, at + 'chybí týmy.');
-      if (score) { x.h = +score[1]; x.a = +score[2]; need(int(x.h, 0, 40) && int(x.a, 0, 40) && x.h !== x.a, at + 'neplatný výsledek.'); }
+      if (score) { x.h = +score[1]; x.a = +score[2]; if (score[3]) x.ot = true; checkOt(x); need(int(x.h, 0, 40) && int(x.a, 0, 40) && x.h !== x.a, at + 'neplatný výsledek.'); }
       need(!out.some(o => o.m.id === id), at + 'zápas je v reportu dvakrát.');
       return out.push(x);
     }
@@ -281,7 +320,8 @@ async function route(store, data, cfg, { path, body = {}, token, ip = '', now })
     need(now < Date.parse(m.start), 'Zápas už začal.', 409);
     need(int(body.h, 0, 30) && int(body.a, 0, 30), 'Zadej počet gólů.');
     need(body.h !== body.a, 'Hokej remízou nekončí. Tipni výsledek včetně prodloužení a nájezdů.');
-    need(await store.add(`tip:${m.id}:${me.id}`, { h: body.h, a: body.a }), 'Tip už máš odeslaný a měnit ho nejde.', 409);
+    checkOt(body);
+    need(await store.add(`tip:${m.id}:${me.id}`, { h: body.h, a: body.a, ...body.ot && { ot: true } }), 'Tip už máš odeslaný a měnit ho nejde.', 409);
   } else if (path === 'lineup') {
     need(matches.some(m => dayOf(m) === body.day), 'V tento den se nehraje.');
     const info = dayInfo(matches, body.day);
@@ -297,12 +337,13 @@ async function route(store, data, cfg, { path, body = {}, token, ip = '', now })
       if (body.clear) await store.del('res:' + m.id);
       else {
         need(int(body.h, 0, 40) && int(body.a, 0, 40) && body.h !== body.a, 'Zadej konečný výsledek, remíza není možná.');
-        await store.put('res:' + m.id, { h: body.h, a: body.a, stats: body.stats ? cleanStats(body.stats, m, players) : results[m.id]?.stats || {} });
+        checkOt(body);
+        await store.put('res:' + m.id, { h: body.h, a: body.a, ...body.ot && { ot: true }, stats: body.stats ? cleanStats(body.stats, m, players) : results[m.id]?.stats || {} });
       }
     } else if (path === 'admin/report') {
       for (const x of parseReport(body.text, matches, players)) {
         if (x.pair) await store.put('match:' + x.m.id, { home: x.m.home, away: x.m.away, start: x.m.start });
-        if (x.h != null) await store.put('res:' + x.m.id, { h: x.h, a: x.a, stats: x.stats });
+        if (x.h != null) await store.put('res:' + x.m.id, { h: x.h, a: x.a, ...x.ot && { ot: true }, stats: x.stats });
       }
     } else if (path === 'admin/teams') {
       const m = match();
@@ -322,7 +363,9 @@ async function route(store, data, cfg, { path, body = {}, token, ip = '', now })
       // Hráči s body nebo v něčí sestavě nesmí ze soupisky zmizet, přišli by zpětně o body.
       const used = new Set([...(await store.list('line:')).flatMap(([, v]) => v.ids), ...Object.values(results).flatMap(r => Object.keys(r.stats || {}))]);
       const have = new Set(list.map(p => p.id));
-      await store.put('players', [...list, ...players.filter(p => used.has(p.id) && !have.has(p.id))]);
+      // Turnaj, který v seznamu vůbec není (třeba skryté MS 2027), zůstane beze změny.
+      const whole = u20 => !list.some(p => !!p.u20 === u20);
+      await store.put('players', [...list, ...players.filter(p => !have.has(p.id) && (used.has(p.id) || whole(!!p.u20)))]);
     } else if (path === 'admin/registration') {
       if (body.closed) await store.put('closed', true); else await store.del('closed');
     } else if (path === 'admin/player') {
@@ -336,6 +379,18 @@ async function route(store, data, cfg, { path, body = {}, token, ip = '', now })
       need(players.some(p => p.id === body.id), 'Neznámý hráč.');
       need(!(await store.list('line:')).some(([, v]) => v.ids.includes(body.id)) && !Object.values(results).some(r => r.stats?.[body.id]), 'Hráč už je v něčí sestavě nebo má body, smazat nejde.', 409);
       await store.put('players', players.filter(p => p.id !== body.id));
+    } else if (path === 'admin/senior') {
+      if (body.on) await store.put('senior', true); else await store.del('senior');
+    } else if (path === 'admin/info') {
+      const text = String(body.text || '').trim();
+      need(text.length <= 8000, 'Text je moc dlouhý.');
+      if (text) await store.put('info', text); else await store.del('info');
+    } else if (path === 'admin/message') {
+      const text = String(body.text || '').trim();
+      need(text && text.length <= 1000, 'Napiš zprávu do 1000 znaků.');
+      await store.put('msgs', [{ id: rnd(6), at: now, text }, ...await store.get('msgs') || []].slice(0, 20));
+    } else if (path === 'admin/message-remove') {
+      await store.put('msgs', (await store.get('msgs') || []).filter(x => x.id !== body.id));
     } else if (path === 'admin/paid') {
       need(await store.get('user:' + body.user) && COMPS.includes(body.comp), 'Neznámý uživatel nebo soutěž.');
       await store.put('paid:' + body.user, { ...await store.get('paid:' + body.user), [body.comp]: !!body.on });
