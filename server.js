@@ -7,6 +7,22 @@ const PAGE = 1000;
 
 // Chyba nastavení: text je bezpečné ukázat, hodnoty klíčů v něm nikdy nejsou.
 class Setup extends Error {}
+// Hodnoty se poznají i podle obsahu, takže nevadí překlep v názvu proměnné ani prohozené hodnoty.
+const isUrl = v => /^https:\/\/[a-z0-9]+\.supabase\.co(\/|$)/.test(v) || /^http:\/\/127\./.test(v);
+function config(env) {
+  const all = Object.entries(env).map(([k, v]) => [k, String(v ?? '').trim().replace(/^["']|["']$/g, '')]);
+  const named = k => all.find(([n]) => n === k)?.[1] || '';
+  return {
+    url: [named('SUPABASE_URL'), ...all.map(([, v]) => v)].find(isUrl),
+    key: all.find(([, v]) => v.startsWith('sb_secret_'))?.[1] || named('SUPABASE_SECRET_KEY') || named('SUPABASE_SERVICE_ROLE_KEY'),
+  };
+}
+/** Popis jen z názvů proměnných, hodnoty se nikdy nevypisují. */
+function missing(env, url, key) {
+  const what = [!url && 'adresu https://něco.supabase.co', !key && 'tajný klíč sb_secret_'].filter(Boolean).join(' ani ');
+  const names = Object.keys(env).filter(k => /supa/i.test(k)), where = env.VERCEL_PROJECT_PRODUCTION_URL;
+  return `Server nevidí ${what}. Projekt: ${where || 'neznámý'}, prostředí: ${env.VERCEL_ENV || 'neznámé'}, nalezené proměnné: ${names.join(', ') || 'žádné'}.`;
+}
 function isPublic(key) {
   if (key.startsWith('sb_publishable_')) return true;
   try { return JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role === 'anon'; } catch { return false; }
@@ -18,14 +34,12 @@ function reason(status, text) {
 }
 
 export function store(env = process.env, fetcher = fetch) {
-  const key = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!env.SUPABASE_URL?.trim()) throw new Setup('Ve Vercelu chybí proměnná SUPABASE_URL. Po doplnění dej Redeploy.');
-  if (!key?.trim()) throw new Setup('Ve Vercelu chybí proměnná SUPABASE_SECRET_KEY. Po doplnění dej Redeploy.');
-  if (!/^https:\/\/[a-z0-9]+\.supabase\.co(\/|$)/.test(env.SUPABASE_URL.trim()) && !/^http:\/\/127\./.test(env.SUPABASE_URL)) throw new Setup('SUPABASE_URL má mít tvar https://něco.supabase.co, oprav ji ve Vercelu a dej Redeploy.');
-  if (isPublic(key.trim())) throw new Setup('V SUPABASE_SECRET_KEY je veřejný klíč. Patří tam tajný, začíná sb_secret_. Pak dej Redeploy.');
-  const base = env.SUPABASE_URL.trim().replace(/\/+(rest\/v1\/*)?$/, '') + '/rest/v1/tipovacka';
+  const { url, key } = config(env);
+  if (!url || !key) throw new Setup(missing(env, url, key));
+  if (isPublic(key)) throw new Setup('V SUPABASE_SECRET_KEY je veřejný klíč. Patří tam tajný, začíná sb_secret_. Pak dej Redeploy.');
+  const base = url.replace(/\/+(rest\/v1\/*)?$/, '') + '/rest/v1/tipovacka';
   // Nové klíče sb_secret_ patří jen do apikey; starý service_role je JWT a chce i Authorization.
-  const auth = { apikey: key.trim(), ...key.trim().startsWith('eyJ') && { authorization: 'Bearer ' + key.trim() } };
+  const auth = { apikey: key, ...key.startsWith('eyJ') && { authorization: 'Bearer ' + key } };
   const call = async (method, query, body, prefer) => {
     let r;
     try { r = await fetcher(base + query, { method, headers: { ...auth, 'content-type': 'application/json', ...prefer && { prefer } }, body: body && JSON.stringify(body) }); }
