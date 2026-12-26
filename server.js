@@ -5,16 +5,37 @@ import * as data from './data.js';
 // Ukládání do tabulky tipovacka v Supabase. Tajný klíč zná jen server, prohlížeč se do databáze nedostane.
 const PAGE = 1000;
 
+// Chyba nastavení: text je bezpečné ukázat, hodnoty klíčů v něm nikdy nejsou.
+class Setup extends Error {}
+function isPublic(key) {
+  if (key.startsWith('sb_publishable_')) return true;
+  try { return JSON.parse(Buffer.from(key.split('.')[1], 'base64url')).role === 'anon'; } catch { return false; }
+}
+function reason(status, text) {
+  if (/PGRST205|42P01/.test(text)) return 'V Supabase chybí tabulka tipovacka. Spusť v SQL Editoru připravené SQL.';
+  if (/42501/.test(text)) return 'Tabulka tipovacka nemá nastavená práva. Spusť v SQL Editoru znovu připravené SQL.';
+  if (status === 401 || status === 403) return 'Supabase odmítla klíč. Zkontroluj SUPABASE_SECRET_KEY ve Vercelu a dej Redeploy.';
+}
+
 export function store(env = process.env, fetcher = fetch) {
   const key = env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!env.SUPABASE_URL || !key) throw new Error('Chybí SUPABASE_URL nebo SUPABASE_SECRET_KEY.');
+  if (!env.SUPABASE_URL?.trim()) throw new Setup('Ve Vercelu chybí proměnná SUPABASE_URL. Po doplnění dej Redeploy.');
+  if (!key?.trim()) throw new Setup('Ve Vercelu chybí proměnná SUPABASE_SECRET_KEY. Po doplnění dej Redeploy.');
+  if (!/^https:\/\/[a-z0-9]+\.supabase\.co(\/|$)/.test(env.SUPABASE_URL.trim()) && !/^http:\/\/127\./.test(env.SUPABASE_URL)) throw new Setup('SUPABASE_URL má mít tvar https://něco.supabase.co, oprav ji ve Vercelu a dej Redeploy.');
+  if (isPublic(key.trim())) throw new Setup('V SUPABASE_SECRET_KEY je veřejný klíč. Patří tam tajný, začíná sb_secret_. Pak dej Redeploy.');
   const base = env.SUPABASE_URL.trim().replace(/\/+(rest\/v1\/*)?$/, '') + '/rest/v1/tipovacka';
   // Nové klíče sb_secret_ patří jen do apikey; starý service_role je JWT a chce i Authorization.
   const auth = { apikey: key.trim(), ...key.trim().startsWith('eyJ') && { authorization: 'Bearer ' + key.trim() } };
   const call = async (method, query, body, prefer) => {
-    const r = await fetcher(base + query, { method, headers: { ...auth, 'content-type': 'application/json', ...prefer && { prefer } }, body: body && JSON.stringify(body) });
-    if (!r.ok) throw new Error(`Supabase ${r.status}: ${await r.text()}`);
+    let r;
+    try { r = await fetcher(base + query, { method, headers: { ...auth, 'content-type': 'application/json', ...prefer && { prefer } }, body: body && JSON.stringify(body) }); }
+    catch (e) { console.error(e); throw new Setup('Supabase neodpovídá. Zkontroluj SUPABASE_URL a jestli projekt není pozastavený.'); }
     const t = await r.text();
+    if (!r.ok) {
+      const why = reason(r.status, t);
+      console.error(`Supabase ${r.status}: ${t}`);
+      throw why ? new Setup(why) : new Error(`Supabase ${r.status}`);
+    }
     return t ? JSON.parse(t) : null;
   };
   const eq = k => '?k=eq.' + encodeURIComponent(k);
@@ -40,7 +61,7 @@ export default async function handler(req, res) {
   // Denní dotaz z vercel.json, aby Supabase zdarma databázi neuspala.
   if (req.method === 'GET') {
     try { await store().get('pepper'); return res.status(200).json({ ok: true }); }
-    catch (e) { console.error(e); return res.status(500).json({ ok: false, error: 'Databáze neodpovídá, zkontroluj proměnné a tabulku.' }); }
+    catch (e) { console.error(e); return res.status(500).json({ ok: false, error: e instanceof Setup ? e.message : 'Databáze neodpovídá.' }); }
   }
   // JSON hlavička a SameSite cookie: cizí stránka nemůže poslat požadavek za přihlášeného.
   if (req.method !== 'POST' || !req.headers['content-type']?.startsWith('application/json')) return res.status(405).json({ error: 'Jen POST s JSON.' });
@@ -55,6 +76,6 @@ export default async function handler(req, res) {
     return res.status(r.status).json(r.body);
   } catch (e) {
     console.error(e);
-    return res.status(500).json({ error: 'Chyba serveru, zkus to znovu.' });
+    return res.status(500).json({ error: e instanceof Setup ? e.message : 'Chyba serveru, zkus to znovu.' });
   }
 }
