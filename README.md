@@ -8,4 +8,6 @@ Vite + Vercel + Supabase, vše v kořeni repozitáře.
 - `server.js` přijímá požadavky a ukládá do Supabase; `api/app.js` je jeho vstup a obsahuje jediný řádek: `export { default } from '../server.js';`
 - `supabase.sql` založení tabulky
 
-Proměnné ve Vercelu: `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `JOIN_CODE` (kód pro kamarády), `ADMIN_CODE` (kód správce).
+Proměnné ve Vercelu: `SUPABASE_URL`, `SUPABASE_SECRET_KEY`.
+
+Uživatelé se registrují sami. Účet Admin vznikne sám při první registraci nebo přihlášení, výchozí heslo je v `server.js`; po změně v aplikaci už neplatí.
