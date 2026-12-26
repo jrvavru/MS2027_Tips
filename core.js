@@ -71,6 +71,13 @@ export function dayPoints(matches, results, players, day) {
   return out;
 }
 
+/** Body každého hráče za všechny odehrané zápasy dohromady: { playerId: body } */
+export function totalPoints(matches, results, players) {
+  const out = {};
+  for (const m of matches) for (const [id, st] of Object.entries(results[m.id]?.stats || {})) { const p = players.find(p => p.id === id); if (p) out[id] = (out[id] || 0) + playerPoints(p, st); }
+  return out;
+}
+
 /**
  * Rozdělení banku mezi ty, kdo zaplatili vklad. Přesné tipy se vyplácejí z banku tipů jako první, zbytek jde 50/30/20.
  * Kdo má stejně bodů, dělí se o svá místa rovným dílem. Bez bodů není výhra.
