@@ -2,8 +2,9 @@
 export const RULES = {
   budget: 100,
   slots: { F: 3, D: 2, G: 1 },
-  goal: { D: 4, F: 1 },
-  assist: { D: 3, F: 1 },
+  goal: { D: 4, F: 2 },
+  assist1: { D: 3, F: 2 }, // první asistence, poslední přihrávka před gólem
+  assist2: { D: 2, F: 1 },
   goalie: [5, 3, 2, -1], // body za 0, 1, 2 a 3 inkasované góly, každý další gól o bod míň
   pen2: -2, pen5: -10,
   tip: 3, // za přesný počet gólů Česka a stejně tolik za soupeře; přesný výsledek je obojí, tedy 6
@@ -31,7 +32,7 @@ export const goaliePoints = ga => ga < RULES.goalie.length ? RULES.goalie[ga] : 
 export function playerPoints(p, s) {
   if (!s) return 0;
   const pen = (s.p2 || 0) * RULES.pen2 + (s.p5 || 0) * RULES.pen5;
-  return pen + (p.pos === 'G' ? goaliePoints(s.ga || 0) : (s.g || 0) * RULES.goal[p.pos] + (s.a || 0) * RULES.assist[p.pos]);
+  return pen + (p.pos === 'G' ? goaliePoints(s.ga || 0) : (s.g || 0) * RULES.goal[p.pos] + (s.a1 || 0) * RULES.assist1[p.pos] + (s.a2 || 0) * RULES.assist2[p.pos]);
 }
 
 /** Hráč patří k zápasu, když sedí turnaj (junioři a dospělí mají vlastní soupisky) i tým. */
@@ -126,13 +127,16 @@ Kdo trefí přesný výsledek včetně pp, má ${czk(R.exactBonus)} z banku tipo
 
 # Fantasy tým
 Na každý hrací den složíš gólmana, 2 obránce a 3 útočníky do ${R.budget} milionů. Tým jde měnit do začátku prvního zápasu dne.
-Gól: obránce ${R.goal.D}, útočník ${R.goal.F}. Asistence: obránce ${R.assist.D}, útočník ${R.assist.F}.
+Gól: obránce ${R.goal.D}, útočník ${R.goal.F}. První asistence: obránce ${R.assist1.D}, útočník ${R.assist1.F}. Druhá asistence: obránce ${R.assist2.D}, útočník ${R.assist2.F}.
 Gólman podle inkasovaných gólů: žádný ${R.goalie[0]}, jeden ${R.goalie[1]}, dva ${R.goalie[2]}, tři ${R.goalie[3]}, každý další o bod míň.
 Trest 2 minuty ${R.pen2}, trest 5 minut ${R.pen5}. Kdo nenastoupí, má 0.
 
 # Vklady a výhry
 Vklad do tipovačky je ${czk(R.deposit.tips)}, do Fantasy ${czk(R.deposit.lineups)}. Hraje se o ně zvlášť.
-Bank se po odečtení odměn dělí ${R.shares.map(x => x * 100 + ' %').join(', ')} pro první tři. Při shodě bodů se místa dělí rovným dílem.`;
+Bank se po odečtení odměn dělí ${R.shares.map(x => x * 100 + ' %').join(', ')} pro první tři. Při shodě bodů se místa dělí rovným dílem.
+
+# Admin
+Admin vidí tipy a sestavy i před začátkem zápasu a může je opravit. Každá taková změna je u tipu nebo sestavy označená i s původní hodnotou.`;
 };
 
 // ---------- API ----------
@@ -187,26 +191,28 @@ async function state(store, data, me, now) {
   const [base, us, ts, ls, ps, closed] = await Promise.all([load(store, data), store.list('user:'), store.list('tip:'), store.list('line:'), store.list('paid:'), store.get('closed')]);
   const [info, msgs, senior] = await Promise.all([store.get('info'), store.get('msgs'), store.get('senior')]);
   const users = us.filter(([, u]) => !u.admin).map(([, u]) => ({ id: u.id, name: u.name })).sort((a, b) => a.name.localeCompare(b.name, 'cs'));
-  const tips = {}, lineups = {}, tipped = {};
+  const tips = {}, lineups = {}, tipped = {}, edited = {};
   const start = Object.fromEntries(base.matches.map(m => [m.id, Date.parse(m.start)]));
   const lock = Object.fromEntries([...lineupDays(base.matches, true), ...lineupDays(base.matches, false)].map(d => [d, dayInfo(base.matches, d).lock]));
-  // Cizí tipy a sestavy se posílají až po uzávěrce.
+  // Cizí tipy a sestavy se posílají až po uzávěrce, Admin vidí všechny hned.
   for (const [k, v] of ts) {
     const [, m, u] = k.split(':');
     tipped[m] = (tipped[m] || 0) + 1;
-    if (u === me.id || now >= start[m]) (tips[m] ||= {})[u] = v;
+    if (me.admin || u === me.id || now >= start[m]) (tips[m] ||= {})[u] = v;
   }
   for (const [k, v] of ls) {
     const [, d, u] = k.split(':');
-    if (u === me.id || now >= lock[d]) (lineups[d] ||= {})[u] = v.ids;
+    if (!me.admin && u !== me.id && !(now >= lock[d])) continue;
+    (lineups[d] ||= {})[u] = v.ids;
+    if (v.admin) (edited[d] ||= {})[u] = { at: v.at, was: v.was };
   }
   return { now, me: { id: me.id, name: me.name, admin: !!me.admin, must: !!me.must }, closed: !!closed, senior: !!senior, info: info || defaultInfo(), msgs: msgs || [], users, ...base,
     // Dokud Admin nezapne MS 2027, nikdo z něj nic nevidí.
     ...!senior && { matches: base.matches.filter(m => m.u20), players: base.players.filter(p => p.u20) },
-    tips, tipped, lineups, table: standings(users, base.matches, base.results, base.players, tips, lineups, Object.fromEntries(ps.map(([k, v]) => [k.slice(5), v]))) };
+    tips, tipped, lineups, edited, table: standings(users, base.matches, base.results, base.players, tips, lineups, Object.fromEntries(ps.map(([k, v]) => [k.slice(5), v]))) };
 }
 
-const STAT = { g: [0, 20], a: [0, 20], p2: [0, 15], p5: [0, 5], ga: [0, 30] };
+const STAT = { g: [0, 20], a1: [0, 20], a2: [0, 20], p2: [0, 15], p5: [0, 5], ga: [0, 30] };
 function cleanStats(stats, m, players) {
   const out = {};
   for (const [id, s] of Object.entries(stats || {})) {
@@ -219,7 +225,7 @@ function cleanStats(stats, m, players) {
 }
 
 /**
- * Report po hracím dnu. Řádek zápasu je `id skóre` nebo `id DOM-HOS [skóre]`, skóre 5:1 nebo 3:2pp, pod ním hráči `id g1 a2 p2=1 p5=1` a gólmani `id ga2`.
+ * Report po hracím dnu. Řádek zápasu je `id skóre` nebo `id DOM-HOS [skóre]`, skóre 5:1 nebo 3:2pp, pod ním hráči `id g1 a1=1 a2=1 p2=1 p5=1` (a1 a a2 jsou první a druhé asistence) a gólmani `id ga2`.
  * Každý zápas se ukládá celý, takže opravený report stačí vložit znovu.
  */
 export function parseReport(text, matches, players) {
@@ -240,7 +246,7 @@ export function parseReport(text, matches, players) {
     need(x && x.h != null, at + 'hráč nemá nad sebou zápas s výsledkem.');
     need(!x.stats[id], at + `${p.name} je u zápasu dvakrát.`);
     for (const part of rest) {
-      const [, k, v] = part.match(/^(ga|g|a)(\d+)$/) || part.match(/^(p2|p5)=(\d+)$/) || [];
+      const [, k, v] = part.match(/^(ga|g)(\d+)$/) || part.match(/^(a1|a2|p2|p5)=(\d+)$/) || [];
       need(k && !(k in s), at + `nerozumím „${part}“.`);
       s[k] = +v;
     }
@@ -386,6 +392,29 @@ async function route(store, data, cfg, { path, body = {}, token, ip = '', now })
       need(players.some(p => p.id === body.id), 'Neznámý hráč.');
       need(!(await store.list('line:')).some(([, v]) => v.ids.includes(body.id)) && !Object.values(results).some(r => r.stats?.[body.id]), 'Hráč už je v něčí sestavě nebo má body, smazat nejde.', 409);
       await store.put('players', players.filter(p => p.id !== body.id));
+    } else if (path === 'admin/tip' || path === 'admin/lineup') {
+      // Zásah Admina se ukládá s příznakem a původní hodnotou, uživatel to u svého tipu nebo sestavy uvidí.
+      const u = await store.get('user:' + body.user);
+      need(u && !u.admin, 'Neznámý uživatel.');
+      let k, v, old;
+      if (path === 'admin/tip') {
+        const m = match();
+        need(m.home === 'CZE' || m.away === 'CZE', 'Tipují se jen zápasy Česka.');
+        need(int(body.h, 0, 30) && int(body.a, 0, 30) && body.h !== body.a, 'Zadej počet gólů, remíza není možná.');
+        checkOt(body);
+        old = await store.get(k = `tip:${m.id}:${u.id}`);
+        v = { h: body.h, a: body.a, ...body.ot && { ot: true } };
+        need(!old || !isHit(old, v), 'Tip je stejný jako dosud.');
+        v.was = old?.admin ? old.was : old && { h: old.h, a: old.a, ...old.ot && { ot: true } };
+      } else {
+        need(matches.some(m => dayOf(m) === body.day), 'V tento den se nehraje.');
+        const e = checkLineup(body.ids, players, dayInfo(matches, body.day));
+        need(!e, e);
+        old = await store.get(k = `line:${body.day}:${u.id}`);
+        need(!old || [...old.ids].sort().join() !== [...body.ids].sort().join(), 'Sestava je stejná jako dosud.');
+        v = { ids: body.ids, was: old?.admin ? old.was : old?.ids };
+      }
+      await store.put(k, { ...v, was: v.was || null, admin: true, at: now });
     } else if (path === 'admin/senior') {
       if (body.on) await store.put('senior', true); else await store.del('senior');
     } else if (path === 'admin/info') {

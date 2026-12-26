@@ -35,7 +35,7 @@ main{padding-bottom:64px}
 .num b,.score{font:700 40px/1.15 var(--head);font-variant-numeric:tabular-nums}
 .pts{font:700 20px var(--head);color:var(--redtext)}
 .line{display:grid;gap:24px}
-@media(min-width:760px){.line{grid-template-columns:minmax(0,5fr) minmax(0,4fr);align-items:start}}
+@media(min-width:1000px){.line{grid-template-columns:minmax(0,5fr) minmax(0,4fr);align-items:start}}
 .rink{position:relative;aspect-ratio:10/13;border-radius:90px 90px 90px 90px/80px;overflow:hidden;border:4px solid var(--blue);background:#f4faff;color:#0b1a3a}
 .rink>svg{position:absolute;inset:0;width:100%;height:100%}
 .slot{position:absolute;transform:translate(-50%,-50%);width:31%;padding:0;background:none;color:#0b1a3a;display:grid;justify-items:center;line-height:1.1;border-radius:10px}
@@ -70,16 +70,15 @@ dialog[open]{display:flex;flex-direction:column;gap:10px}
 .plist.flat>div{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding:8px 0;min-height:58px}
 .plist.flat span{flex:1}.plist.flat button{width:auto;display:block;border-radius:8px;padding:8px 14px;border:1px solid var(--blue);background:var(--blue);color:#fff;text-align:center}
 .plist.flat button.ghost{background:none;border-color:currentColor;color:var(--link)}.plist.flat+h3,.sum+h3{margin-top:22px}
-h3.gap{margin-top:28px}.sum{position:sticky;top:var(--nav,56px);z-index:1;display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--soft);padding:8px 12px;border-radius:8px}
-summary{min-height:44px;margin-top:24px;font-weight:600;cursor:pointer}@media(max-width:480px){.seg button{padding:8px 6px}nav button{font-size:14px;padding:4px 2px;min-height:46px}}
+h3.gap{margin-top:28px}.sum{position:sticky;top:0;z-index:1;display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--soft);padding:8px 12px;border-radius:8px}
+summary{min-height:44px;margin-top:24px;font-weight:600;cursor:pointer}@media(max-width:480px){.seg button{padding:8px 6px}}
 
 .card{padding:16px 0;border-bottom:1px solid var(--line)}.card h3{display:flex;justify-content:space-between;margin-bottom:8px}
 .card>div:not(.row,.pay){display:flex;justify-content:space-between;gap:10px;padding:3px 0}
 .pay{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:12px}.pay small{display:block;font-weight:400}
 /* Na širší obrazovce jsou záložky ve sloupci vpravo. */
-@media(max-width:899px){nav:not([hidden]){display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}nav button{max-width:none}}
-@media(min-width:900px){
-body{display:grid;grid-template-columns:minmax(16px,1fr) minmax(0,860px) 210px minmax(16px,1fr);column-gap:16px;align-content:start;min-height:100vh}
+@media(min-width:700px){
+body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,860px) clamp(160px,20vw,210px) minmax(0,1fr);column-gap:16px;align-content:start;min-height:100vh}
 header{grid-column:1/-1}main{grid-column:2;grid-row:2;width:100%;margin:0;padding-inline:0}nav[hidden]+main{grid-column:2/4}
 nav:not([hidden]){grid-column:3;grid-row:2;align-self:start;top:16px;margin-top:16px;flex-direction:column;border-radius:12px;overflow:hidden}
 nav button{flex:none;max-width:none;text-align:left;padding:10px 18px;border:0;border-left:5px solid transparent}nav button[aria-current]{background:#0003;border-color:#fff}
@@ -88,5 +87,26 @@ nav button{flex:none;max-width:none;text-align:left;padding:10px 18px;border:0;b
 .msg{background:var(--soft);border-left:6px solid var(--red);border-radius:8px;padding:12px 16px;margin-top:16px}.msg p{margin:4px 0 0;white-space:pre-line;overflow-wrap:anywhere;font-weight:500}
 .dash{display:grid;gap:16px;margin-top:16px}.box{border:1px solid var(--line);border-radius:12px;padding:16px}.box h2{margin-top:0;font-size:26px}.box .match{border:0;padding:4px 0}.box h3.gap{margin-top:6px}.box>:last-child{margin-bottom:0}.box .money{font-size:32px}
 .info section{margin-top:22px;overflow-wrap:anywhere}
-@media(min-width:900px){.dash{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
+@media(min-width:1000px){.dash{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
 .box .rink{max-width:420px;margin:12px auto}.card h3 small{font:400 14px Barlow,sans-serif}
+nav svg{display:none;width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}nav .short,#more{display:none}
+/* Telefon: záložky dole u palce, vedlejší pod Více, výběr hráče přes celou obrazovku. */
+@media(max-width:699px){
+header{padding-top:env(safe-area-inset-top)}header .in{padding-block:8px}h1{font-size:24px}#who{min-height:40px;padding:6px 14px;max-width:45vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+main{padding-bottom:calc(88px + env(safe-area-inset-bottom))}h2{font-size:28px;margin-top:20px}
+nav:not([hidden]){position:fixed;inset:auto 0 0;top:auto;padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -2px 10px #0003}
+nav button{display:grid;justify-items:center;align-content:center;gap:2px;max-width:none;min-height:60px;padding:6px 2px;border:0;border-top:4px solid transparent;font-size:13px;line-height:1.1}
+nav svg{display:block}nav .short{display:block}nav .long,nav .rest{display:none}#more{display:grid}
+#toast{bottom:calc(76px + env(safe-area-inset-bottom));text-align:center}
+.seg{margin:12px 0}.seg button{padding:8px 6px}
+.dash{gap:12px;margin-top:12px}.box{padding:14px 12px}
+.match .foot{gap:10px}.match .foot [data-save]{flex:1 0 100%;min-height:50px;order:3}.num button{width:56px;min-height:48px}.team{font-size:23px;overflow-wrap:anywhere}
+.rink{aspect-ratio:10/14.5;border-radius:56px}.slot svg{width:min(60px,62%)}.slot span{font-size:13px;padding:2px 5px}.slot em{font-size:16px}.slot small{font-size:11px}
+th,td{padding:10px 5px}td.tot{font-size:21px}
+dialog{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0;padding:calc(12px + env(safe-area-inset-top)) 16px calc(12px + env(safe-area-inset-bottom))}
+.plist button{min-height:54px;align-items:center}
+.row>button{flex:1 1 140px}.login button:not([type]){width:100%}.podium b{font-size:32px}.podium div{font-size:14px}
+}
+label>input[type=checkbox]{width:24px;height:24px;min-height:24px;padding:0;margin:0 8px 0 0;vertical-align:middle}td:last-child{white-space:nowrap}
+@media(max-width:360px){h1{font-size:20px;white-space:nowrap}#who{font-size:14px;padding:6px 10px}.team{font-size:19px}.num button{width:44px}.step{gap:5px}.match{column-gap:6px}.box .match .team{font-size:18px}th,td{padding-inline:3px}.slot span{font-size:12px}}
+.note{color:var(--redtext);font-size:14px}small.note{display:block;font-size:13px}.editline .rink{max-width:480px}.card>div>b{white-space:nowrap;flex:none}
