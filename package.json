@@ -1,0 +1,12 @@
+{
+  "name": "tipovacka",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "vite": "8.4.6"
+  }
+}
