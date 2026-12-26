@@ -7,7 +7,7 @@ export const RULES = {
   assist2: { D: 2, F: 1 },
   goalie: [5, 3, 2, -1], // body za 0, 1, 2 a 3 inkasované góly, každý další gól o bod míň
   pen2: -2, pen5: -10,
-  tip: 3, // za přesný počet gólů Česka a stejně tolik za soupeře; přesný výsledek je obojí, tedy 6
+  tip: 3, exact: 6, // za přesný počet gólů Česka a stejně tolik za soupeře; přesný výsledek má obojí a k tomu exact, tedy 12
   deposit: { tips: 250, lineups: 100 }, exactBonus: 200, shares: [0.5, 0.3, 0.2],
 };
 export const TEAMS = { CZE: 'Česko', CAN: 'Kanada', USA: 'USA', SVK: 'Slovensko', DEN: 'Dánsko', NOR: 'Norsko', KAZ: 'Kazachstán', HUN: 'Maďarsko', SUI: 'Švýcarsko', FIN: 'Finsko', SWE: 'Švédsko', GER: 'Německo', LAT: 'Lotyšsko', AUT: 'Rakousko', SLO: 'Slovinsko', UKR: 'Ukrajina', RUS: 'Rusko', BLR: 'Bělorusko', ITA: 'Itálie', GBR: 'Velká Británie' };
@@ -23,8 +23,8 @@ export const score = r => `${r.h}:${r.a}${r.ot ? ' pp' : ''}`;
 // Po prodloužení i nájezdech je rozdíl vždy jeden gól.
 const checkOt = r => need(!r.ot || Math.abs(r.h - r.a) === 1, 'Po prodloužení nebo nájezdech je rozdíl vždy jeden gól.');
 
-/** Body za tip: 3 za přesné góly Česka, 3 za přesné góly soupeře. */
-export const tipPoints = (tip, res) => tip && res ? (tip.h === res.h ? RULES.tip : 0) + (tip.a === res.a ? RULES.tip : 0) : 0;
+/** Body za tip: 3 za přesné góly Česka, 3 za přesné góly soupeře a dalších 6 za přesný výsledek včetně pp. */
+export const tipPoints = (tip, res) => tip && res ? (tip.h === res.h ? RULES.tip : 0) + (tip.a === res.a ? RULES.tip : 0) + (isHit(tip, res) ? RULES.exact : 0) : 0;
 
 export const goaliePoints = ga => ga < RULES.goalie.length ? RULES.goalie[ga] : RULES.goalie.at(-1) - (ga - RULES.goalie.length + 1);
 
@@ -119,7 +119,7 @@ export const defaultInfo = () => {
   const R = RULES, czk = n => `${n} Kč`;
   return `# Tipovačka
 Tipuje se konečný výsledek zápasů Česka. Tip jde poslat kdykoli do začátku zápasu, odeslaný tip už nejde změnit.
-Přesný počet gólů Česka: ${R.tip} body. Přesný počet gólů soupeře: ${R.tip} body. Přesný výsledek je tedy za ${2 * R.tip} bodů.
+Přesný počet gólů Česka: ${R.tip} body. Přesný počet gólů soupeře: ${R.tip} body. Za přesný výsledek včetně pp je k tomu dalších ${R.exact} bodů, celkem tedy ${2 * R.tip + R.exact}.
 Když čekáš rozhodnutí v prodloužení nebo nájezdech, přidej k tipu pp, například 3:2 pp.
 
 # Odměna za přesný výsledek

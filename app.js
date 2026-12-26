@@ -165,7 +165,7 @@ function openAccount() {
 function matchesHtml() {
   const cz = czech();
   const ms = [...cz.filter(m => !started(m)), ...cz.filter(started).reverse()];
-  return `<h2>Zápasy Česka</h2><p class="dim">Tipuj konečný výsledek včetně prodloužení a nájezdů. Přesný výsledek je za 6 bodů, přesný počet gólů Česka nebo soupeře za 3. Když čekáš prodloužení nebo nájezdy, přidej k tipu pp. Tipovat jde kdykoli do začátku zápasu, odeslaný tip už nejde změnit.</p>` + ms.map(matchCard).join('');
+  return `<h2>Zápasy Česka</h2><p class="dim">Tipuj konečný výsledek včetně prodloužení a nájezdů. Přesný výsledek včetně pp je za 12 bodů, přesný počet gólů Česka nebo soupeře za 3. Když čekáš prodloužení nebo nájezdy, přidej k tipu pp. Tipovat jde kdykoli do začátku zápasu, odeslaný tip už nejde změnit.</p>` + ms.map(matchCard).join('');
 }
 function matchCard(m) {
   const r = S.results[m.id], mine = S.tips[m.id]?.[S.me.id], open = !started(m) && !mine, d = tipDraft[m.id] || { h: 0, a: 0 }, close = Math.abs(d.h - d.a) === 1;
