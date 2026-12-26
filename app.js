@@ -49,7 +49,7 @@ function draw() {
   ({ prehled: drawDash, info: drawInfo, tip: drawTip, fan: drawFantasy, tipy: drawTips, tabulky: drawTables, sestavy: drawLineups, vysledky: drawResults, zapasy: drawMatches, hraci: drawPlayers, lide: drawPeople })[tab]();
 }
 // Záložka: klíč, název, zkrácený název a jestli je na telefonu ve spodní liště. Ostatní jsou tam pod Více.
-const tabsFor = admin => admin ? [['vysledky', 'Výsledky', 'Výsledky', 1], ['zapasy', 'Zápasy', 'Zápasy', 1], ['hraci', 'Hráči', 'Hráči', 1], ['lide', 'Lidé', 'Lidé', 1], ['tipy', 'Tipy všech', 'Tipy všech'], ['sestavy', 'Sestavy všech', 'Sestavy všech'], ['tabulky', 'Tabulky', 'Tabulky'], ['info', 'Informace', 'Informace']]
+const tabsFor = admin => admin ? [['vysledky', 'Výsledky', 'Výsledky', 1], ['zapasy', 'Zápasy', 'Zápasy', 1], ['hraci', 'Hráči', 'Hráči', 1], ['lide', 'Lidé', 'Lidé', 1], ['tipy', 'Přehled tipů', 'Přehled tipů'], ['sestavy', 'Přehled soupisek', 'Přehled soupisek'], ['tabulky', 'Tabulky', 'Tabulky'], ['info', 'Informace', 'Informace']]
   : [['prehled', 'Přehled', 'Přehled', 1], ['tip', 'Tipovačka', 'Tipy', 1], ['fan', 'Fantasy tým', 'Tým', 1], ['tipy', 'Tipy soupeřů', 'Tipy soupeřů'], ['tabulky', 'Tabulky', 'Tabulky', 1], ['sestavy', 'Sestavy soupeřů', 'Sestavy soupeřů'], ['info', 'Informace', 'Informace']];
 const ICONS = { prehled: 'M4 11 12 4l8 7v9h-5v-6H9v6H4Z', tip: 'M12 3a9 9 0 1 0 .01 0M12 8a4 4 0 1 0 .01 0', fan: 'M8 4 3 7l2 5 2-1v9h10v-9l2 1 2-5-5-3q-4 3-8 0Z', tabulky: 'M4 20v-7h5v7ZM9.500 20V5h5v15ZM15 20v-9h5v9Z', more: 'M5 7h14M5 12h14M5 17h14', vysledky: 'M4 5h16v14H4ZM12 5v14M7 10v4M16 10v4', zapasy: 'M4 6h16v14H4ZM4 10h16M8 3v5M16 3v5', hraci: 'M8 4 3 7l2 5 2-1v9h10v-9l2 1 2-5-5-3q-4 3-8 0Z', lide: 'M9 4a4 4 0 1 0 .01 0M2 20q1-7 7-7t7 7M16 5a3.500 3.500 0 0 1 0 7M18 14q4 1 4 6' };
 const icon = k => ICONS[k] ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[k]}"/></svg>` : '';
@@ -107,7 +107,7 @@ function lineNote(d, uid) {
 function drawAllTips() {
   const ms = czech(), m = ms.find(m => m.id === adm.tips) || ms.findLast(started) || ms[0];
   adm.tips = m.id;
-  main.innerHTML = compBar() + `<h2>Tipy všech</h2><p class="dim">Vidíš i tipy před začátkem zápasu, ostatní až po něm. Když tip změníš, uživatel u něj uvidí poznámku a původní tip.</p><label>Zápas<select id="f-match">${ms.map(x => `<option value="${x.id}"${x === m ? ' selected' : ''}>${dayName(dayOf(x))} ${team(x.home)} – ${team(x.away)}</option>`).join('')}</select></label>${tipsOf(m)}`;
+  main.innerHTML = compBar() + `<h2>Přehled tipů</h2><p class="dim">Vidíš i tipy před začátkem zápasu, ostatní až po něm. Když tip změníš, uživatel u něj uvidí poznámku a původní tip.</p><label>Zápas<select id="f-match">${ms.map(x => `<option value="${x.id}"${x === m ? ' selected' : ''}>${dayName(dayOf(x))} ${team(x.home)} – ${team(x.away)}</option>`).join('')}</select></label>${tipsOf(m)}`;
 }
 function openTip(uid) {
   const m = S.matches.find(m => m.id === adm.tips), t = S.tips[m.id]?.[uid], u = S.users.find(u => u.id === uid);
@@ -124,7 +124,7 @@ function drawTips() {
   const ms = czech(), next = ms.find(m => !started(m));
   main.innerHTML = compBar() + `<h2>Tipy soupeřů</h2><p class="dim">Tipy ostatních se ukážou vždy se začátkem zápasu.${next ? ` Příště ${when(next.start)}, ${team(next.home)} – ${team(next.away)}. Tip už poslalo ${S.tipped[next.id] || 0} z ${S.users.length}.` : ''}</p>` + (ms.filter(started).reverse().map(tipsOf).join('') || '<p>Zatím žádný zápas Česka nezačal.</p>');
 }
-/** Tipy všech na jeden začatý zápas. */
+/** Přehled tipů na jeden začatý zápas. */
 function tipsOf(m) {
   const r = S.results[m.id], rows = S.users.map(u => [u, S.tips[m.id]?.[u.id]]).sort((a, b) => !a[1] - !b[1] || tipPoints(b[1], r) - tipPoints(a[1], r));
   return `<h3 class="gap">${team(m.home)} – ${team(m.away)} ${r ? score(r) : ''}</h3><small class="dim">${when(m.start)}${r ? '' : started(m) ? ', čeká na výsledek' : ', ještě nezačal'}</small>
@@ -138,7 +138,7 @@ function drawLineups() {
   const boss = S.me.admin, edit = boss && S.users.find(u => u.id === adm.line);
   if (edit) return drawEditLine(edit);
   const locked = x => now() >= dayInfo(S.matches, x).lock, all = lineupDays(S.matches, u20), ds = boss ? all : all.filter(locked), d = ds.includes(day) ? day : ds.findLast(locked) || (boss && ds[0]);
-  const head = compBar() + `<h2>${boss ? 'Sestavy všech' : 'Sestavy soupeřů'}</h2>`;
+  const head = compBar() + `<h2>${boss ? 'Přehled soupisek' : 'Sestavy soupeřů'}</h2>`;
   if (!d) { main.innerHTML = head + `<p>Sestavy se ukážou, až začne první zápas dne, tedy ${when(dayInfo(S.matches, defaultDay()).lock)}.</p>`; return; }
   const pts = dayPoints(S.matches, S.results, S.players, d), dayTotal = ids => sum(ids.map(id => pts[id] || 0));
   const us = S.users.filter(u => boss || S.lineups[d]?.[u.id]), shown = us.filter(u => !who || u.id === who).map(u => [u, S.lineups[d]?.[u.id] || []]).sort((a, b) => dayTotal(b[1]) - dayTotal(a[1])), overall = u => S.table['lineups' + (u20 ? 'U20' : '')].rows.find(x => x.id === u.id).points;

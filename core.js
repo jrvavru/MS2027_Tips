@@ -2,7 +2,7 @@
 export const RULES = {
   budget: 100,
   slots: { F: 3, D: 2, G: 1 },
-  goal: { D: 4, F: 2 },
+  goal: { D: 4, F: 3 },
   assist1: { D: 3, F: 2 }, // první asistence, poslední přihrávka před gólem
   assist2: { D: 2, F: 1 },
   goalie: [5, 3, 2, -1], // body za 0, 1, 2 a 3 inkasované góly, každý další gól o bod míň
@@ -176,9 +176,8 @@ async function fail(store, keys, now, msg) {
 // Seznam uložený z dřívější verze: chybějící junioři se doplní a kdo má ještě původní cenu, dostane novou. Ceny upravené Adminem zůstanou.
 function withJuniors(saved, all, old = {}) {
   if (!saved) return all;
-  if (!saved.some(p => p.u20)) return [...all.filter(p => p.u20), ...saved];
   const fresh = Object.fromEntries(all.map(p => [p.id, p.price]));
-  return saved.map(p => p.u20 && p.price === old[p.id] && fresh[p.id] ? { ...p, price: fresh[p.id] } : p);
+  return [...saved.some(p => p.u20) ? [] : all.filter(p => p.u20), ...saved].map(p => old[p.id]?.includes(p.price) && fresh[p.id] ? { ...p, price: fresh[p.id] } : p);
 }
 
 async function load(store, data) {
