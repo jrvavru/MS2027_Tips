@@ -1,4 +1,4 @@
-import { RULES, TEAMS, plays, dayOf, opens, lineupDays, dayInfo, dayPoints, isHit } from './core.js';
+import { RULES, COMPS, TEAMS, plays, dayOf, lineupDays, dayInfo, dayPoints, isHit, tipPoints } from './core.js';
 
 const $ = id => document.getElementById(id), main = $('main');
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -11,7 +11,7 @@ const POS = { G: 'Gólman', D: 'Obránce', F: 'Útočník' };
 const SLOTS = [['F', 19, 22], ['F', 50, 15], ['F', 81, 22], ['D', 29, 53], ['D', 71, 53], ['G', 50, 82]];
 const SHIRT = { CZE: ['#d3122a', '#fff'], CAN: ['#c8102e', '#111'], USA: ['#1b2a5c', '#c8102e'], SVK: ['#1f55b5', '#fff'], DEN: ['#c60c30', '#fff'], NOR: ['#ba0c2f', '#00205b'], KAZ: ['#00a3b8', '#ffd23f'], HUN: ['#c8102e', '#28734b'], SUI: ['#da291c', '#fff'], FIN: ['#1a3e8c', '#fff'], SWE: ['#ffcd00', '#0a5ca8'], GER: ['#1c1c1c', '#ffce00'], LAT: ['#8a1538', '#fff'], AUT: ['#d8232a', '#fff'], SLO: ['#2a7ab8', '#fff'], UKR: ['#ffd500', '#0a5ca8'], RUS: ['#c8102e', '#1b3f94'] };
 
-let S, u20, tab, day, offset = 0, mode = 'register', sub = {}, roster, armed, adm = {};
+let S, u20, tab, day, offset = 0, mode = 'login', who = '', sub = {}, roster, armed, adm = {};
 const tipDraft = {}, lineDraft = {};
 const now = () => Date.now() + offset;
 const byId = id => S.players.find(p => p.id === id);
@@ -39,33 +39,55 @@ function draw() {
   if (S.me.must) return drawForced();
   u20 ??= now() < Math.max(...S.matches.filter(m => m.u20).map(m => Date.parse(m.start))) + 7 * 864e5;
   $('who').textContent = S.me.name;
-  const tabs = S.me.admin ? [['vysledky', 'Výsledky'], ['zapasy', 'Zápasy'], ['hraci', 'Hráči'], ['lide', 'Lidé'], ['poradi', 'Pořadí']] : [['tip', 'Tipovačka'], ['fan', 'Fantasy tým']];
+  const tabs = S.me.admin ? [['vysledky', 'Výsledky'], ['zapasy', 'Zápasy'], ['hraci', 'Hráči'], ['lide', 'Lidé'], ['tabulky', 'Tabulky']]
+    : [['tip', 'Tipovačka'], ['fan', 'Fantasy tým'], ['tipy', 'Tipy soupeřů'], ['tabulky', 'Tabulky'], ['sestavy', 'Sestavy soupeřů']];
   if (!tabs.some(([k]) => k === tab)) tab = tabs[0][0];
   $('nav').innerHTML = tabs.map(([k, t]) => `<button data-tab="${k}"${k === tab ? ' aria-current="page"' : ''}>${t}</button>`).join('');
-  ({ tip: drawTip, fan: drawFantasy, vysledky: drawResults, zapasy: drawMatches, hraci: drawPlayers, lide: drawPeople, poradi: () => { main.innerHTML = ['lineupsU20', 'tipsU20', 'lineups', 'tips'].map(table).join(''); } })[tab]();
+  ({ tip: drawTip, fan: drawFantasy, tipy: drawTips, tabulky: drawTables, sestavy: drawLineups, vysledky: drawResults, zapasy: drawMatches, hraci: drawPlayers, lide: drawPeople })[tab]();
 }
 const seg = opts => { sub[tab] ||= opts[0][0]; return `<div class="seg">${opts.map(([k, l]) => `<button data-sub="${k}" class="${k === sub[tab] ? '' : 'ghost'}">${l}</button>`).join('')}</div>`; };
 // Přepínač turnaje. Junioři jsou první, dokud neuplyne týden od jejich finále.
 const pickComp = v => { u20 = v; day = roster = null; adm.player = null; };
 const compBar = () => `<div class="seg">${[[1, 'MS juniorů'], [0, 'MS 2027']].map(([k, l]) => `<button data-comp="${k}" class="${!!k === u20 ? '' : 'ghost'}">${l}</button>`).join('')}</div>`;
-function drawTip() {
-  const s = seg([['zapasy', 'Zápasy'], ['poradi', 'Pořadí']]);
-  main.innerHTML = s + (sub.tip === 'poradi' ? table('tipsU20') + table('tips') : matchesHtml());
-}
+function drawTip() { main.innerHTML = compBar() + matchesHtml(); }
 function drawFantasy() {
   day ||= defaultDay();
-  const s = compBar() + seg([['tym', 'Můj tým'], ['soupisky', 'Soupisky'], ['tabulka', 'Tabulka']]);
-  if (sub.fan === 'tym') return drawLine(s);
-  main.innerHTML = s + (sub.fan === 'tabulka' ? table(u20 ? 'lineupsU20' : 'lineups') + rulesHtml() : rosterHtml());
+  const s = compBar() + seg([['tym', 'Můj tým'], ['soupisky', 'Soupisky']]);
+  if (sub.fan === 'tym') drawLine(s); else main.innerHTML = s + rosterHtml();
+  keepDays();
+}
+const started = m => now() >= Date.parse(m.start);
+const when = d => `${fmt(d, { day: 'numeric', month: 'numeric' })} v ${time(d)}`;
+const czech = () => S.matches.filter(m => !!m.u20 === u20 && (m.home === 'CZE' || m.away === 'CZE'));
+function drawTips() {
+  const ms = czech(), next = ms.find(m => !started(m));
+  main.innerHTML = compBar() + `<h2>Tipy soupeřů</h2><p class="dim">Tipy ostatních se ukážou vždy se začátkem zápasu.${next ? ` Příště ${when(next.start)}, ${team(next.home)} – ${team(next.away)}. Tip už poslalo ${S.tipped[next.id] || 0} z ${S.users.length}.` : ''}</p>` + (ms.filter(started).reverse().map(m => {
+    const r = S.results[m.id], rows = S.users.map(u => [u, S.tips[m.id]?.[u.id]]).sort((a, b) => !a[1] - !b[1] || tipPoints(b[1], r) - tipPoints(a[1], r));
+    return `<h3 class="gap">${team(m.home)} – ${team(m.away)} ${r ? `${r.h}:${r.a}` : ''}</h3><small class="dim">${when(m.start)}${r ? '' : ', čeká na výsledek'}</small>
+<table><thead><tr><th class="n">Hráč</th><th>Tip</th><th>Body</th></tr></thead><tbody>${rows.map(([u, t]) => `<tr${u.id === S.me.id ? ' class="me"' : ''}><td class="n">${esc(u.name)}</td><td>${t ? `${t.h}:${t.a}` : 'bez tipu'}</td><td class="tot${isHit(t, r) ? ' hit' : ''}">${r ? tipPoints(t, r) : '–'}</td></tr>`).join('')}</tbody></table>`;
+  }).join('') || '<p>Zatím žádný zápas Česka nezačal.</p>');
+}
+function drawTables() {
+  const k = u20 ? 'U20' : '';
+  main.innerHTML = compBar() + table('tips' + k) + table('lineups' + k) + rulesHtml();
+}
+function drawLineups() {
+  const ds = lineupDays(S.matches, u20).filter(d => now() >= dayInfo(S.matches, d).lock), d = ds.includes(day) ? day : ds.at(-1);
+  const head = compBar() + '<h2>Sestavy soupeřů</h2>';
+  if (!d) { main.innerHTML = head + `<p>Sestavy se ukážou, až začne první zápas dne, tedy ${when(dayInfo(S.matches, defaultDay()).lock)}.</p>`; return; }
+  const pts = dayPoints(S.matches, S.results, S.players, d), total = ids => sum(ids.map(id => pts[id] || 0));
+  const us = S.users.filter(u => S.lineups[d]?.[u.id]), shown = us.filter(u => !who || u.id === who).map(u => [u, S.lineups[d][u.id]]).sort((a, b) => total(b[1]) - total(a[1]));
+  main.innerHTML = head + `<p class="dim">Sestavy ostatních uvidíš vždy po začátku prvního zápasu dne.</p><div class="row"><label>Hrací den<select id="f-day">${[...ds].reverse().map(x => `<option value="${x}"${x === d ? ' selected' : ''}>${dayName(x)}</option>`).join('')}</select></label><label>Hráč<select id="f-who"><option value="">Všichni</option>${S.users.map(u => `<option value="${esc(u.id)}"${u.id === who ? ' selected' : ''}>${esc(u.name)}</option>`).join('')}</select></label></div>
+${shown.map(([u, ids]) => `<div class="card"><h3>${esc(u.name)}<span>${num(total(ids))} b.</span></h3>${ids.map(byId).filter(Boolean).sort((a, b) => 'GDF'.indexOf(a.pos) - 'GDF'.indexOf(b.pos)).map(p => `<div><span>${esc(p.name)} <small class="dim">${p.team}, ${POS[p.pos].toLowerCase()}</small></span><b>${num(pts[p.id] || 0)}</b></div>`).join('')}</div>`).join('') || `<p>${who ? 'Na tenhle den tým nesložil.' : 'Na tenhle den nikdo tým nesložil.'}</p>`}`;
 }
 
 function drawLogin() {
   const reg = mode === 'register';
   main.innerHTML = `<form class="login" id="login"><h2>${reg ? 'Registrace' : 'Přihlášení'}</h2>
-<div class="seg"><button type="button" data-mode="register" class="${reg ? '' : 'ghost'}">Nový účet</button><button type="button" data-mode="login" class="${reg ? 'ghost' : ''}">Mám účet</button></div>
+<div class="seg"><button type="button" data-mode="login" class="${reg ? 'ghost' : ''}">Přihlásit se</button><button type="button" data-mode="register" class="${reg ? '' : 'ghost'}">Registrovat se</button></div>
 <label>${reg ? 'Jméno, které uvidí ostatní' : 'Jméno'}<input id="l-name" autocomplete="username" maxlength="24" required></label>
 <label>Heslo${reg ? ' (aspoň 4 znaky)' : ''}<input id="l-pin" type="password" autocomplete="${reg ? 'new-password' : 'current-password'}" minlength="4" required></label>
-<button>${reg ? 'Zaregistrovat se' : 'Přihlásit'}</button>${reg ? '' : '<p class="dim">Zapomenuté heslo ti resetuje Admin.</p>'}</form>`;
+<button>${reg ? 'Vytvořit účet' : 'Přihlásit'}</button>${reg ? '' : '<p class="dim">Zapomenuté heslo ti resetuje Admin.</p>'}</form>`;
 }
 function drawForced() {
   main.innerHTML = `<form class="login" id="pw"><h2>Nastav si nové heslo</h2><p class="dim">Admin ti heslo resetoval. Nové uvidíš jen ty.</p><label>Nové heslo<input id="pw-new" type="password" autocomplete="new-password" minlength="4" required></label><button>Uložit heslo</button></form>`;
@@ -76,16 +98,15 @@ function openAccount() {
 }
 
 function matchesHtml() {
-  const cz = S.matches.filter(m => m.home === 'CZE' || m.away === 'CZE'), started = m => now() >= Date.parse(m.start);
+  const cz = czech();
   const ms = [...cz.filter(m => !started(m)), ...cz.filter(started).reverse()];
-  return `<h2>Zápasy Česka</h2><p class="dim">Počítá se jen přesný výsledek včetně prodloužení a nájezdů. Tipuje se v den zápasu, odeslaný tip už nejde změnit. Tipy ostatních uvidíš po začátku zápasu.</p>` + ms.map(m => {
-    const r = S.results[m.id], mine = S.tips[m.id]?.[S.me.id], open = !started(m) && now() >= opens(m) && !mine, d = tipDraft[m.id] || { h: 0, a: 0 };
+  return `<h2>Zápasy Česka</h2><p class="dim">Tipuj konečný výsledek včetně prodloužení a nájezdů. Přesný výsledek je za 6 bodů, přesný počet gólů Česka nebo soupeře za 3. Tipovat jde kdykoli do začátku zápasu, odeslaný tip už nejde změnit.</p>` + ms.map(m => {
+    const r = S.results[m.id], mine = S.tips[m.id]?.[S.me.id], open = !started(m) && !mine, d = tipDraft[m.id] || { h: 0, a: 0 };
     const cell = (k, t) => `<div class="num"><button data-step="${m.id},${k},1" aria-label="Přidat gól, ${team(t)}">+</button><b>${d[k]}</b><button data-step="${m.id},${k},-1" aria-label="Ubrat gól, ${team(t)}">−</button></div>`;
-    const all = started(m) ? S.users.filter(u => S.tips[m.id]?.[u.id]).map(u => { const t = S.tips[m.id][u.id]; return `<span${isHit(t, r) ? ' class="hit"' : ''}>${esc(u.name)} ${t.h}:${t.a}</span>`; }).join('') : '';
     const count = `<small class="dim">Tipovalo ${S.tipped[m.id] || 0} z ${S.users.length}</small>`, my = mine ? `Tvůj tip ${mine.h}:${mine.a}` : 'Bez tipu';
     const foot = open ? `${count}<button data-save="${m.id}"${armed === m.id ? ' class="arm"' : ''}>${armed === m.id ? `Potvrdit ${d.h}:${d.a} natrvalo` : 'Odeslat tip'}</button>`
-      : !started(m) ? (mine ? `<span>${my}, odesláno</span>${count}` : `<small class="dim">Tipovat půjde ${fmt(opens(m), { day: 'numeric', month: 'numeric' })} od 0:00</small>`)
-      : `<span>${my}</span>${r ? `<span class="pts">${isHit(mine, r) ? 'Přesný tip' : 'Netrefeno'}</span>` : '<span class="dim">Čeká na výsledek</span>'}<div class="others">${all}</div>`;
+      : !started(m) ? `<span>${my}, odesláno</span>${count}`
+      : `<span>${my}</span>${r ? `<span class="pts">${isHit(mine, r) ? 'Přesný tip, ' : ''}${tipPoints(mine, r)} b.</span>` : '<span class="dim">Čeká na výsledek</span>'}`;
     return `<section class="match"><div class="top dim"><span>${fmt(m.start, { weekday: 'short', day: 'numeric', month: 'numeric' })} v ${time(m.start)}</span><span>${m.phase}</span></div>
 <div class="team">${team(m.home)}</div>${open ? `<div class="step">${cell('h', m.home)}<b class="score">:</b>${cell('a', m.away)}</div>` : `<div class="score">${r ? `${r.h}:${r.a}` : '–:–'}</div>`}<div class="team r">${team(m.away)}</div><div class="foot">${foot}</div></section>`;
   }).join('');
@@ -102,20 +123,19 @@ function picks() {
   return lineDraft[day] = out;
 }
 function drawLine(head) {
-  const ds = lineupDays(S.matches, u20), info = dayInfo(S.matches, day), soon = now() < info.open, open = !soon && now() < info.lock, x = picks(), pts = dayPoints(S.matches, S.results, S.players, day);
+  const info = dayInfo(S.matches, day), open = now() < info.lock, x = picks(), pts = dayPoints(S.matches, S.results, S.players, day);
   const cost = x.reduce((s, id) => s + (byId(id)?.price || 0), 0), left = RULES.budget - cost, total = ids => sum(ids.map(id => pts[id] || 0));
   const saved = JSON.stringify(x.filter(Boolean).sort()) === JSON.stringify([...S.lineups[day]?.[S.me.id] || []].sort());
-  const scroll = document.querySelector('.days')?.scrollLeft;
-  main.innerHTML = head + `<div class="days">${ds.map(d => `<button data-day="${d}"${d === day ? ' aria-current="date"' : ''}>${dayName(d)}<small>${now() >= dayInfo(S.matches, d).lock ? 'uzavřeno' : now() < dayInfo(S.matches, d).open ? 'ještě ne' : S.lineups[d]?.[S.me.id] ? 'sestava hotová' : 'bez sestavy'}</small></button>`).join('')}</div>
+  main.innerHTML = head + `${dayBar()}
 <div class="line"><div class="rink">${RINK}${SLOTS.map(([pos, l, t], i) => { const p = byId(x[i]); return `<button class="slot" style="left:${l}%;top:${t}%" data-slot="${i}"${open ? '' : ' disabled'}>${shirt(p?.team, p?.team || '+')}<span>${p ? `${esc(p.name)}<em>${open ? num(p.price) + ' M' : num(pts[p.id] || 0) + ' b.'}</em>` : POS[pos]}</span></button>`; }).join('')}</div>
-<div>${open ? `<h2>Sestava na ${dayName(day)}</h2><p class="dim">Měnit ji můžeš do ${fmt(info.lock, { day: 'numeric', month: 'numeric' })} ${time(info.lock)}, kdy začíná první zápas dne. Pak nastavíš tým na další hrací den.</p><div class="money">${num(left)} M</div><small class="dim">zbývá z rozpočtu ${RULES.budget} milionů</small><div class="bar${left < 0 ? ' over' : ''}"><i style="width:${Math.min(100, cost / RULES.budget * 100)}%"></i></div>
+<div>${open ? `<h2>Sestava na ${dayName(day)}</h2><p class="dim">Měnit ji můžeš do ${fmt(info.lock, { day: 'numeric', month: 'numeric' })} ${time(info.lock)}, kdy začíná první zápas dne. Tým můžeš složit i na další dny dopředu.</p><div class="money">${num(left)} M</div><small class="dim">zbývá z rozpočtu ${RULES.budget} milionů</small><div class="bar${left < 0 ? ' over' : ''}"><i style="width:${Math.min(100, cost / RULES.budget * 100)}%"></i></div>
 <div class="row"><button id="line-save"${saved || x.includes(null) || left < 0 ? ' disabled' : ''}>${saved && !x.includes(null) ? 'Uloženo' : 'Uložit sestavu'}</button><button id="line-clear" class="ghost">Vyprázdnit</button></div>`
-      : soon ? `<h2>Sestava na ${dayName(day)}</h2><p>Nastavit ji půjde od ${fmt(info.open, { day: 'numeric', month: 'numeric' })} ${time(info.open)}, až se zamkne předchozí hrací den.</p>`
-      : `<h2>${num(total(S.lineups[day]?.[S.me.id] || []))} bodů</h2><p class="dim">Kolo je uzavřené. Takhle dopadli ostatní.</p>${S.users.filter(u => S.lineups[day]?.[u.id]).map(u => [u, S.lineups[day][u.id]]).sort((a, b) => total(b[1]) - total(a[1])).map(([u, ids]) => `<p><b>${esc(u.name)}, ${num(total(ids))} b.</b><br><small class="dim">${ids.map(id => `${esc(byId(id)?.name || id)} ${num(pts[id] || 0)}`).join(', ')}</small></p>`).join('') || '<p>Nikdo sestavu nepostavil.</p>'}`}
-<h3 style="margin-top:22px">Hraje se</h3><p>${info.matches.map(m => `${time(m.start)} ${team(m.home)} – ${team(m.away)}${S.results[m.id] ? ` <b>${S.results[m.id].h}:${S.results[m.id].a}</b>` : ''}`).join('<br>')}</p></div></div>`;
-  const de = document.querySelector('.days');
-  if (scroll != null) de.scrollLeft = scroll; else { const c = de.querySelector('[aria-current]'); de.scrollLeft = c.offsetLeft - 80; }
+      : `<h2>${num(total(S.lineups[day]?.[S.me.id] || []))} bodů</h2><p class="dim">Kolo je uzavřené.</p><button data-tab="sestavy">Sestavy soupeřů</button>`}
+<h3 style="margin-top:22px">Hraje se</h3><p>${info.matches.map(m => `${time(m.start)} ${m.home ? `${team(m.home)} – ${team(m.away)}` : m.phase}${S.results[m.id] ? ` <b>${S.results[m.id].h}:${S.results[m.id].a}</b>` : ''}`).join('<br>')}</p></div></div>`;
 }
+const dayBar = () => `<div class="days" id="daybar">${lineupDays(S.matches, u20).map(d => `<button data-day="${d}"${d === day ? ' aria-current="date"' : ''}>${dayName(d)}<small>${now() >= dayInfo(S.matches, d).lock ? 'uzavřeno' : S.lineups[d]?.[S.me.id] ? 'sestava hotová' : 'bez sestavy'}</small></button>`).join('')}</div>`;
+// Vybraný den zůstane po překreslení v záběru.
+function keepDays() { const de = $('daybar'), c = de?.querySelector('[aria-current]'); if (c) de.scrollLeft = c.offsetLeft - de.offsetLeft - 80; }
 
 let slot, filt = { q: '', t: '' };
 function openPicker(i) {
@@ -131,25 +151,27 @@ function drawPicker() {
   $('plist').innerHTML = (x[slot] ? '<button data-pick="">Odebrat hráče</button>' : '') + (ps.map(p => `<button data-pick="${esc(p.id)}"${p.price > left ? ' disabled' : ''}><span>${esc(p.name)}<br><small class="dim">${team(p.team)}</small></span><b>${num(p.price)} M</b></button>`).join('') || '<p>Nikdo neodpovídá. Soupisky některých týmů ještě nejsou známé.</p>');
 }
 
+const kc = n => `${Number(n).toLocaleString('cs-CZ')} Kč`;
 function table(comp) {
-  const tips = comp.startsWith('tips'), t = S.table[comp], top = [t[1], t[0], t[2]], v = u => tips ? u.hits : u.points;
-  return `<h2>${{ tips: 'Tipy na MS 2027', tipsU20: 'Tipy na MS juniorů', lineups: 'Fantasy MS 2027', lineupsU20: 'Fantasy MS juniorů' }[comp]}</h2>${t.length > 2 && v(t[0]) > 0 ? `<div class="podium">${top.map(u => `<div><b>${v(u)}</b>${esc(u.name)}</div>`).join('')}</div>` : ''}
-<table><thead><tr><th class="n">Hráč</th><th>${tips ? 'Tipováno' : 'Kol'}</th><th>${tips ? 'Přesně' : 'Body'}</th></tr></thead><tbody>${t.map(u => `<tr${u.id === S.me.id ? ' class="me"' : ''}><td class="n">${t.findIndex(x => v(x) === v(u)) + 1}. ${esc(u.name)}</td><td>${tips ? u.tipped : u.rounds}</td><td class="tot">${v(u)}</td></tr>`).join('')}</tbody></table>`;
+  const tips = comp.startsWith('tips'), { rows: t, pot } = S.table[comp], top = [t[1], t[0], t[2]];
+  return `<h2>${tips ? 'Tipovačka' : 'Fantasy'} ${comp.endsWith('U20') ? 'MS juniorů' : 'MS 2027'}</h2>${t.length > 2 && t[0].points > 0 ? `<div class="podium">${top.map(u => `<div><b>${num(u.points)}</b>${esc(u.name)}</div>`).join('')}</div>` : ''}
+<table><thead><tr><th class="n">Hráč</th><th>${tips ? 'Tipů' : 'Kol'}</th>${tips ? '<th>Přesně</th>' : ''}<th>Body</th><th>Výhra</th></tr></thead><tbody>${t.map(u => `<tr${u.id === S.me.id ? ' class="me"' : ''}><td class="n">${t.findIndex(x => x.points === u.points) + 1}. ${esc(u.name)}</td><td>${u.played}</td>${tips ? `<td>${u.hits}</td>` : ''}<td class="tot">${num(u.points)}</td><td>${u.paid ? kc(u.bonus + u.prize) : '<small class="dim">bez vkladu</small>'}</td></tr>`).join('')}</tbody></table>
+<p class="dim">Vklad ${kc(pot.deposit)}, zaplaceno ${pot.payers}, v banku ${kc(pot.total)}.${tips ? ` Za přesné tipy ${kc(pot.bonus)}.` : ''} Na výhry zbývá ${kc(pot.rest)}: ${RULES.shares.map((x, i) => `${i + 1}. místo ${kc(Math.floor(pot.rest * x + 1e-6))}`).join(', ')}.${pot.short ? ` <b class="hit">Odměny za přesné tipy jsou o ${kc(pot.short)} vyšší než bank.</b>` : ''} Výhry jsou průběžné.</p>`;
 }
 function rulesHtml() {
   const R = RULES;
-  return `<h2>Jak se boduje</h2><div class="rules"><p><b>Gól</b><br>Obránce ${R.goal.D}, útočník ${R.goal.F}.</p><p><b>Asistence</b><br>Obránce ${R.assist.D}, útočník ${R.assist.F}.</p><p><b>Gólman podle inkasovaných gólů</b><br>${R.goalie.map((p, i) => `${i} ${['gólů', 'gól', 'góly', 'góly'][i]}: ${p}`).join(', ')}. Každý další gól o bod míň.</p><p><b>Tresty</b><br>Dvě minuty ${R.pen2}, pět minut ${R.pen5}.</p><p><b>Nenastoupil</b><br>0 bodů.</p></div>`;
+  return `<h2>Pravidla</h2><div class="rules"><p><b>Tipy</b><br>Přesný výsledek ${2 * R.tip} bodů, přesný počet gólů Česka ${R.tip}, přesný počet gólů soupeře ${R.tip}. Počítá se konečný výsledek po prodloužení i nájezdech.</p><p><b>Výhry</b><br>Kdo trefí přesný výsledek, má ${kc(R.exactBonus)} z banku tipů. Zbytek se dělí ${R.shares.map(x => x * 100 + ' %').join(', ')}. Při shodě bodů se místa dělí rovným dílem.</p><p><b>Fantasy, gól</b><br>Obránce ${R.goal.D}, útočník ${R.goal.F}.</p><p><b>Fantasy, asistence</b><br>Obránce ${R.assist.D}, útočník ${R.assist.F}.</p><p><b>Gólman podle inkasovaných gólů</b><br>${R.goalie.map((p, i) => `${i} ${['gólů', 'gól', 'góly', 'góly'][i]}: ${p}`).join(', ')}. Každý další gól o bod míň.</p><p><b>Tresty</b><br>Dvě minuty ${R.pen2}, pět minut ${R.pen5}.</p><p><b>Nenastoupil</b><br>0 bodů.</p></div>`;
 }
 const teamOpts = sel => '<option value="">Vyber</option>' + Object.keys(TEAMS).map(t => `<option value="${t}"${t === sel ? ' selected' : ''}>${TEAMS[t]}</option>`).join('');
 const teamsIn = () => [...new Set([...S.matches.filter(m => !!m.u20 === u20).flatMap(m => [m.home, m.away]).filter(Boolean), ...S.players.filter(p => !!p.u20 === u20).map(p => p.team)])].sort((a, b) => (b === 'CZE') - (a === 'CZE') || team(a).localeCompare(team(b), 'cs'));
-const teamBar = () => (roster ||= teamsIn()[0], `<div class="days">${teamsIn().map(t => `<button data-roster="${t}"${t === roster ? ' aria-current="true"' : ''}>${team(t)}</button>`).join('')}</div>`);
+const teamBar = () => (roster ||= teamsIn()[0], `<div class="days" id="teambar">${teamsIn().map(t => `<button data-roster="${t}"${t === roster ? ' aria-current="true"' : ''}>${team(t)}</button>`).join('')}</div>`);
 
 function rosterHtml() {
   const info = dayInfo(S.matches, day);
   if (!roster) roster = teamsIn().find(t => info.teams.has(t)) || 'CZE';
-  const open = now() >= info.open && now() < info.lock, x = picks(), inPlay = info.teams.has(roster), left = RULES.budget - sum(x.map(id => byId(id)?.price || 0)), n = x.filter(Boolean).length;
+  const open = now() < info.lock, x = picks(), inPlay = info.teams.has(roster), left = RULES.budget - sum(x.map(id => byId(id)?.price || 0)), n = x.filter(Boolean).length;
   const ps = S.players.filter(p => !!p.u20 === u20 && p.team === roster).sort((a, b) => b.price - a.price);
-  return `<h2>Soupisky týmů</h2><p class="dim">${open ? `Stavíš tým na ${dayName(day)} ${team(roster)} ten den ${inPlay ? 'hraje' : 'nehraje, vyber jiný tým'}.` : 'Tým na vybraný den teď nejde měnit.'}</p>${teamBar()}
+  return `<h2>Soupisky týmů</h2><p class="dim">${open ? `Stavíš tým na ${dayName(day)} ${team(roster)} ten den ${inPlay ? 'hraje' : 'nehraje, vyber jiný tým'}.` : 'Vybraný den už je uzavřený.'}</p>${dayBar()}${teamBar()}
 <div class="sum"><span><b>${n} z 6</b> hráčů, zbývá <b>${num(left)} M</b></span>${open && n === 6 ? '<button id="line-save">Uložit tým</button>' : '<button data-sub="tym">Můj tým</button>'}</div>
 ${ps.length ? ['G', 'D', 'F'].map(pos => `<h3>${{ G: 'Gólmani', D: 'Obránci', F: 'Útočníci' }[pos]}</h3><div class="plist flat">${ps.filter(p => p.pos === pos).map(p => { const inn = x.includes(p.id); return `<div><span>${esc(p.name)}</span><b>${num(p.price)} M</b>${open && inPlay ? `<button data-add="${esc(p.id)}" class="${inn ? '' : 'ghost'}">${inn ? 'V týmu' : 'Přidat'}</button>` : ''}</div>`; }).join('')}</div>`).join('') : '<p>Soupiska tohoto týmu ještě není známá.</p>'}`;
 }
@@ -189,9 +211,11 @@ function drawPlayers() {
 <h2>Soupisky a ceny</h2>${teamBar()}<div class="plist flat">${ps.map(p => `<div><span>${esc(p.name)}<br><small class="dim">${POS[p.pos]}</small></span><b>${num(p.price)} M</b><button class="ghost" data-edit="${esc(p.id)}">Upravit</button></div>`).join('') || '<p>Zatím bez hráčů.</p>'}</div>
 <details><summary>Nahradit celý seznam najednou</summary><p class="dim">Jeden hráč na řádek: TÝM;G, D nebo F;jméno;cena. Junioři mají na konci navíc ;U20.</p><textarea id="a-players" rows="10" aria-label="Celý seznam hráčů" spellcheck="false">${esc(S.players.map(p => [p.team, p.pos, p.name, p.price, ...p.u20 ? ['U20'] : []].join(';')).join('\n'))}</textarea><p><button id="a-psave">Uložit celý seznam</button></p></details>`;
 }
+const PAY = { tipsU20: 'Tipy junioři', lineupsU20: 'Fantasy junioři', tips: 'Tipy MS', lineups: 'Fantasy MS' };
 function drawPeople() {
-  main.innerHTML = `<h2>Registrovaní uživatelé (${S.users.length})</h2><p class="dim">Lidé se registrují sami. Heslo nikdo nevidí, jde jen resetovat.</p>
-<div class="plist flat">${S.users.map(u => `<div><span>${esc(u.name)}</span><button class="ghost" data-reset="${esc(u.id)}">Reset hesla</button><button class="ghost" data-remove="${esc(u.id)}">${adm.del === u.id ? 'Opravdu smazat?' : 'Smazat'}</button></div>`).join('') || '<p>Zatím se nikdo nezaregistroval.</p>'}</div>
+  main.innerHTML = `<h2>Registrovaní uživatelé (${S.users.length})</h2><p class="dim">Lidé se registrují sami. Heslo nikdo nevidí, jde jen resetovat. Klepnutím na soutěž označíš, že dotyčný zaplatil vklad. O výhry hrají jen ti, kdo ho mají zaplacený.</p>
+${S.users.map(u => `<div class="card"><h3>${esc(u.name)}</h3><div class="pay">${COMPS.map(c => { const on = S.table[c].rows.find(x => x.id === u.id).paid; return `<button data-paid="${esc(u.id)},${c},${on ? '' : 1}" class="${on ? '' : 'ghost'}" aria-pressed="${on}">${PAY[c]}<small>${on ? 'zaplaceno' : kc(S.table[c].pot.deposit)}</small></button>`; }).join('')}</div>
+<div class="row"><button class="ghost" data-reset="${esc(u.id)}">Reset hesla</button><button class="ghost" data-remove="${esc(u.id)}">${adm.del === u.id ? 'Opravdu smazat?' : 'Smazat'}</button></div></div>`).join('') || '<p>Zatím se nikdo nezaregistroval.</p>'}
 <h2>Registrace</h2><p>${S.closed ? 'Registrace je zavřená, nikdo nový se nepřidá.' : 'Zaregistrovat se může každý, kdo zná adresu. Až budete všichni, zavři ji.'}</p><button id="a-closed">${S.closed ? 'Otevřít registraci' : 'Zavřít registraci'}</button>`;
 }
 function showTemp({ name, pin }) {
@@ -219,7 +243,11 @@ document.addEventListener('input', e => {
   const st = e.target.closest('.stat');
   if (st && e.target.dataset.k !== 'on' && e.target.value) st.querySelector('[data-k=on]').checked = true;
 });
-document.addEventListener('change', e => { if (e.target.id === 'a-match') { adm = { match: e.target.value }; draw(); } });
+document.addEventListener('change', e => {
+  if (e.target.id === 'f-day') { day = e.target.value; draw(); }
+  if (e.target.id === 'f-who') { who = e.target.value; draw(); }
+  if (e.target.id === 'a-match') { adm = { match: e.target.value }; draw(); }
+});
 const actions = {
   who: () => { openAccount(); return false; },
   logout: async () => { $('dlg').close(); return api('logout'); },
@@ -239,16 +267,17 @@ const actions = {
 document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
-  if (d.tab) { tab = d.tab; draw(); scrollTo(0, 0); }
+  if (d.tab) { if (d.tab === 'fan') day = null; tab = d.tab; draw(); scrollTo(0, 0); }
   else if (d.comp) { pickComp(d.comp === '1'); draw(); }
   else if (d.mode) { mode = d.mode; draw(); }
   else if (d.sub) { sub[tab] = d.sub; draw(); scrollTo(0, 0); }
-  else if (d.roster) { roster = d.roster; const x = b.parentElement.scrollLeft; draw(); document.querySelector('.days').scrollLeft = x; }
-  else if (d.add) { const x = document.querySelector('.days').scrollLeft; addPlayer(d.add); document.querySelector('.days').scrollLeft = x; }
+  else if (d.roster) { roster = d.roster; const x = b.parentElement.scrollLeft; draw(); $('teambar').scrollLeft = x; }
+  else if (d.add) { const x = $('teambar').scrollLeft; addPlayer(d.add); $('teambar').scrollLeft = x; }
   else if (d.edit) { adm.player = d.edit; draw(); scrollTo(0, 0); }
+  else if (d.paid) { const [user, comp, on] = d.paid.split(','); b.disabled = true; if (await api('admin/paid', { user, comp, on: !!on })) draw(); else b.disabled = false; }
   else if (d.reset) { b.disabled = true; if (await api('admin/reset', { user: d.reset })) { draw(); showTemp(S.temp); } }
   else if (d.remove) { if (adm.del !== d.remove) { adm.del = d.remove; draw(); } else { adm.del = null; if (await api('admin/remove', { user: d.remove }, 'Uživatel smazaný.')) draw(); } }
-  else if (d.day) { day = d.day; draw(); }
+  else if (d.day) { day = d.day; roster = null; draw(); }
   else if (d.slot) openPicker(+d.slot);
   else if ('close' in d) $('dlg').close();
   else if ('pick' in d) { picks()[slot] = d.pick || null; $('dlg').close(); draw(); }

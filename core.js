@@ -6,18 +6,19 @@ export const RULES = {
   assist: { D: 3, F: 1 },
   goalie: [5, 3, 2, -1], // body za 0, 1, 2 a 3 inkasované góly, každý další gól o bod míň
   pen2: -2, pen5: -10,
+  tip: 3, // za přesný počet gólů Česka a stejně tolik za soupeře; přesný výsledek je obojí, tedy 6
+  deposit: { tips: 250, lineups: 100 }, exactBonus: 200, shares: [0.5, 0.3, 0.2],
 };
 export const TEAMS = { CZE: 'Česko', CAN: 'Kanada', USA: 'USA', SVK: 'Slovensko', DEN: 'Dánsko', NOR: 'Norsko', KAZ: 'Kazachstán', HUN: 'Maďarsko', SUI: 'Švýcarsko', FIN: 'Finsko', SWE: 'Švédsko', GER: 'Německo', LAT: 'Lotyšsko', AUT: 'Rakousko', SLO: 'Slovinsko', UKR: 'Ukrajina', RUS: 'Rusko', BLR: 'Bělorusko', ITA: 'Itálie', GBR: 'Velká Británie' };
 
 const player = (p, u20) => ({ id: (u20 ? 'J-' : '') + playerId(p.team, p.name), ...p, ...u20 && { u20 } });
 export const playerId = (team, name) => team + '-' + name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\d]+/gu, '-').replace(/^-|-$/g, '');
-const offset = m => m.start.slice(19);
 /** Hrací den: zápas začínající před šestou ráno patří ještě k předchozímu dni. */
 export const dayOf = m => new Date(Date.parse(m.start.slice(0, 19) + 'Z') - 6 * 36e5).toISOString().slice(0, 10);
-/** Tipy se otevírají o půlnoci na začátku hracího dne. */
-export const opens = m => Date.parse(dayOf(m) + 'T00:00:00' + offset(m));
-
 export const isHit = (tip, res) => !!tip && !!res && tip.h === res.h && tip.a === res.a;
+
+/** Body za tip: 3 za přesné góly Česka, 3 za přesné góly soupeře. */
+export const tipPoints = (tip, res) => tip && res ? (tip.h === res.h ? RULES.tip : 0) + (tip.a === res.a ? RULES.tip : 0) : 0;
 
 export const goaliePoints = ga => ga < RULES.goalie.length ? RULES.goalie[ga] : RULES.goalie.at(-1) - (ga - RULES.goalie.length + 1);
 
@@ -35,10 +36,9 @@ export const plays = (p, m) => !!p.u20 === !!m.u20 && (p.team === m.home || p.te
 export const lineupDays = (matches, u20) => [...new Set(matches.filter(m => !!m.u20 === !!u20).map(dayOf))].sort();
 
 export function dayInfo(matches, day) {
-  const of = d => matches.filter(m => dayOf(m) === d), lock = d => Math.min(...of(d).map(m => Date.parse(m.start)));
-  const ms = of(day), u20 = !!ms[0]?.u20, days = lineupDays(matches, u20), prev = days[days.indexOf(day) - 1];
-  // Tým na další hrací den se otevře ve chvíli, kdy se zamkne ten předchozí. První den turnaje je otevřený hned.
-  return { matches: ms, u20, open: prev ? lock(prev) : 0, lock: lock(day), teams: new Set(ms.flatMap(m => [m.home, m.away]).filter(Boolean)) };
+  const ms = matches.filter(m => dayOf(m) === day);
+  // Tým jde skládat na kterýkoli den dopředu, zamkne se začátkem prvního zápasu dne.
+  return { matches: ms, u20: !!ms[0]?.u20, lock: Math.min(...ms.map(m => Date.parse(m.start))), teams: new Set(ms.flatMap(m => [m.home, m.away]).filter(Boolean)) };
 }
 
 export function checkLineup(ids, players, info) {
@@ -63,21 +63,40 @@ export function dayPoints(matches, results, players, day) {
   return out;
 }
 
-/** Čtyři samostatná pořadí: tipy a Fantasy, každé zvlášť pro MS a pro MS juniorů. */
-export function standings(users, matches, results, players, tips, lineups) {
-  const ranking = (u20, key) => {
-    const days = lineupDays(matches, u20), ms = matches.filter(m => !!m.u20 === u20 && results[m.id]);
-    const pts = Object.fromEntries(days.map(d => [d, dayPoints(matches, results, players, d)]));
-    return users.map(({ id, name }) => ({
-      id, name,
-      hits: ms.filter(m => isHit(tips[m.id]?.[id], results[m.id])).length,
-      tipped: ms.filter(m => tips[m.id]?.[id]).length,
-      points: days.reduce((s, d) => s + (lineups[d]?.[id] || []).reduce((x, p) => x + (pts[d][p] || 0), 0), 0),
-      rounds: days.filter(d => lineups[d]?.[id]).length,
-    })).sort((a, b) => b[key] - a[key] || a.name.localeCompare(b.name, 'cs'));
-  };
-  return { tips: ranking(false, 'hits'), tipsU20: ranking(true, 'hits'), lineups: ranking(false, 'points'), lineupsU20: ranking(true, 'points') };
+/**
+ * Rozdělení banku mezi ty, kdo zaplatili vklad. Přesné tipy se vyplácejí z banku tipů jako první, zbytek jde 50/30/20.
+ * Kdo má stejně bodů, dělí se o svá místa rovným dílem. Bez bodů není výhra.
+ */
+export function payouts(rows, deposit, bonus) {
+  const payers = rows.filter(r => r.paid).sort((a, b) => b.points - a.points), total = payers.length * deposit;
+  for (const r of rows) { r.bonus = r.paid ? r.hits * bonus : 0; r.prize = 0; }
+  const paidOut = payers.reduce((s, r) => s + r.bonus, 0), rest = Math.max(0, total - paidOut);
+  for (let i = 0; i < payers.length;) {
+    const tied = payers.filter(r => r.points === payers[i].points), share = RULES.shares.slice(i, i + tied.length).reduce((s, x) => s + x, 0);
+    if (payers[i].points > 0) for (const r of tied) r.prize = Math.floor(rest * share / tied.length + 1e-6);
+    i += tied.length;
+  }
+  return { payers: payers.length, deposit, total, bonus: paidOut, rest, short: Math.max(0, paidOut - total) };
 }
+
+/** Čtyři samostatná pořadí: tipy a Fantasy, každé zvlášť pro MS a pro MS juniorů. paid = { userId: { [pořadí]: true } } */
+export function standings(users, matches, results, players, tips, lineups, paid = {}) {
+  const ranking = (comp, u20) => {
+    const key = comp + (u20 ? 'U20' : ''), ms = matches.filter(m => !!m.u20 === u20 && results[m.id]), days = [...new Set(ms.map(dayOf))];
+    const pts = Object.fromEntries(days.map(d => [d, dayPoints(matches, results, players, d)])), sum = (xs, f) => xs.reduce((s, x) => s + f(x), 0);
+    const rows = users.map(({ id, name }) => ({ id, name, paid: !!paid[id]?.[key], hits: 0, ...comp === 'tips' ? {
+      hits: ms.filter(m => isHit(tips[m.id]?.[id], results[m.id])).length,
+      played: ms.filter(m => tips[m.id]?.[id]).length,
+      points: sum(ms, m => tipPoints(tips[m.id]?.[id], results[m.id])),
+    } : {
+      played: days.filter(d => lineups[d]?.[id]).length,
+      points: sum(days, d => sum(lineups[d]?.[id] || [], p => pts[d][p] || 0)),
+    } })).sort((a, b) => b.points - a.points || a.name.localeCompare(b.name, 'cs'));
+    return { pot: payouts(rows, RULES.deposit[comp], comp === 'tips' ? RULES.exactBonus : 0), rows };
+  };
+  return { tips: ranking('tips', false), tipsU20: ranking('tips', true), lineups: ranking('lineups', false), lineupsU20: ranking('lineups', true) };
+}
+export const COMPS = ['tipsU20', 'lineupsU20', 'tips', 'lineups'];
 
 // ---------- API ----------
 // store: get(k), put(k, v), add(k, v) → false když už existuje, del(k), list(prefix) → [[k, v]]
@@ -123,7 +142,7 @@ async function load(store, data) {
 }
 
 async function state(store, data, me, now) {
-  const [base, us, ts, ls, closed] = await Promise.all([load(store, data), store.list('user:'), store.list('tip:'), store.list('line:'), store.get('closed')]);
+  const [base, us, ts, ls, ps, closed] = await Promise.all([load(store, data), store.list('user:'), store.list('tip:'), store.list('line:'), store.list('paid:'), store.get('closed')]);
   const users = us.filter(([, u]) => !u.admin).map(([, u]) => ({ id: u.id, name: u.name })).sort((a, b) => a.name.localeCompare(b.name, 'cs'));
   const tips = {}, lineups = {}, tipped = {};
   const start = Object.fromEntries(base.matches.map(m => [m.id, Date.parse(m.start)]));
@@ -138,7 +157,7 @@ async function state(store, data, me, now) {
     const [, d, u] = k.split(':');
     if (u === me.id || now >= lock[d]) (lineups[d] ||= {})[u] = v.ids;
   }
-  return { now, me: { id: me.id, name: me.name, admin: !!me.admin, must: !!me.must }, closed: !!closed, users, ...base, tips, tipped, lineups, table: standings(users, base.matches, base.results, base.players, tips, lineups) };
+  return { now, me: { id: me.id, name: me.name, admin: !!me.admin, must: !!me.must }, closed: !!closed, users, ...base, tips, tipped, lineups, table: standings(users, base.matches, base.results, base.players, tips, lineups, Object.fromEntries(ps.map(([k, v]) => [k.slice(5), v]))) };
 }
 
 const STAT = { g: [0, 20], a: [0, 20], p2: [0, 15], p5: [0, 5], ga: [0, 30] };
@@ -259,7 +278,6 @@ async function route(store, data, cfg, { path, body = {}, token, ip = '', now })
   if (path === 'tip') {
     const m = match();
     need(m.home === 'CZE' || m.away === 'CZE', 'Tipují se jen zápasy Česka.');
-    need(now >= opens(m), 'Tipovat jde až v den zápasu.', 409);
     need(now < Date.parse(m.start), 'Zápas už začal.', 409);
     need(int(body.h, 0, 30) && int(body.a, 0, 30), 'Zadej počet gólů.');
     need(body.h !== body.a, 'Hokej remízou nekončí. Tipni výsledek včetně prodloužení a nájezdů.');
@@ -267,7 +285,6 @@ async function route(store, data, cfg, { path, body = {}, token, ip = '', now })
   } else if (path === 'lineup') {
     need(matches.some(m => dayOf(m) === body.day), 'V tento den se nehraje.');
     const info = dayInfo(matches, body.day);
-    need(now >= info.open, 'Tým na tento den půjde nastavit, až začne předchozí hrací den.', 409);
     need(now < info.lock, 'První zápas dne už začal, sestava je zamčená.', 409);
     const e = checkLineup(body.ids, players, info);
     need(!e, e);
@@ -319,10 +336,14 @@ async function route(store, data, cfg, { path, body = {}, token, ip = '', now })
       need(players.some(p => p.id === body.id), 'Neznámý hráč.');
       need(!(await store.list('line:')).some(([, v]) => v.ids.includes(body.id)) && !Object.values(results).some(r => r.stats?.[body.id]), 'Hráč už je v něčí sestavě nebo má body, smazat nejde.', 409);
       await store.put('players', players.filter(p => p.id !== body.id));
+    } else if (path === 'admin/paid') {
+      need(await store.get('user:' + body.user) && COMPS.includes(body.comp), 'Neznámý uživatel nebo soutěž.');
+      await store.put('paid:' + body.user, { ...await store.get('paid:' + body.user), [body.comp]: !!body.on });
     } else if (path === 'admin/remove') {
       const u = await store.get('user:' + body.user);
       need(u && !u.admin, 'Neznámý uživatel.');
       await store.del('user:' + u.id);
+      await store.del('paid:' + u.id);
       await store.del('name:' + u.name.toLowerCase());
       await dropSessions(store, u.id);
       for (const p of ['tip:', 'line:']) for (const [k] of await store.list(p)) if (k.endsWith(':' + u.id)) await store.del(k);
