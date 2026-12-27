@@ -72,9 +72,9 @@ export function store(env = process.env, fetcher = fetch) {
 
 export default async function handler(req, res) {
   res.setHeader('cache-control', 'no-store');
-  // Denní dotaz z vercel.json, aby Supabase zdarma databázi neuspala.
+  // Denní volání z vercel.json, aby Supabase zdarma databázi neuspala. Chce několik dotazů denně, proto jich je víc.
   if (req.method === 'GET') {
-    try { await store().get('pepper'); return res.status(200).json({ ok: true }); }
+    try { const db = store(); for (const k of ['user:', 'match:', 'res:', 'tip:', 'line:']) await db.list(k); return res.status(200).json({ ok: true }); }
     catch (e) { console.error(e); return res.status(500).json({ ok: false, error: e instanceof Setup ? e.message : 'Databáze neodpovídá.' }); }
   }
   // JSON hlavička a SameSite cookie: cizí stránka nemůže poslat požadavek za přihlášeného.
